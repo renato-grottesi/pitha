@@ -11,7 +11,11 @@ from typing import Any, Callable
 
 from bleak import BleakClient
 from bleak.exc import BleakError
-from bleak_retry_connector import establish_connection
+from bleak_retry_connector import (
+    BleakClientWithServiceCache,
+    close_stale_connections_by_address,
+    establish_connection,
+)
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -50,6 +54,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+CONNECT_BACKOFF_SECONDS: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0)
 
 PLATFORMS: list[Platform] = [
     Platform.LIGHT,
@@ -178,6 +184,9 @@ class PineTimeCoordinator:
         self._ignore_state_changes_until: float = 0.0
         self._sync_debounce_cancel: CALLBACK_TYPE | None = None
         self._reconnect_later_cancel: CALLBACK_TYPE | None = None
+        self._force_refresh_services: bool = False
+        self._consecutive_failures: int = 0
+        self._next_connect_allowed_at: float = 0.0
         self._last_sent_payloads: dict[str, str | bytes] = {}
 
         self._listeners: list[Callable[[], None]] = []
@@ -234,24 +243,36 @@ class PineTimeCoordinator:
             EVENT_HOMEASSISTANT_STOP, self._async_on_ha_stop
         )
 
-        # Periodic 30s watchdog so we recover even if BlueZ holds a silent connection without advertisements
+        # Periodic 60s watchdog so we recover cleanly if BlueZ drops without advertisements
         self._unsub_watchdog = async_track_time_interval(
-            self.hass, self._async_watchdog_tick, timedelta(seconds=30)
+            self.hass, self._async_watchdog_tick, timedelta(seconds=60)
         )
 
-        # Always attempt connection on startup (even if BlueZ kept the device connected across an HA restart)
+        # Close any ghost BlueZ connection left over from an HA Core restart so the watch advertises
+        try:
+            await close_stale_connections_by_address(self.address)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Ignoring stale connection cleanup error for %s: %s", self.address, err)
+
         self._schedule_connect()
 
     @callback
     def _async_watchdog_tick(self, _now: datetime) -> None:
-        """Periodically verify connection health and retry if BlueZ holds an idle link."""
+        """Periodically verify connection health and retry only when connectable."""
         if self._Stopping:
             return
         if self._client and not self._client.is_connected:
             self._client = None
             self.connected = False
-        if not self.connected:
-            self._schedule_connect()
+            self._notify_listeners()
+        if not self.connected and time.monotonic() >= self._next_connect_allowed_at:
+            if (
+                bluetooth.async_ble_device_from_address(
+                    self.hass, self.address, connectable=True
+                )
+                is not None
+            ):
+                self._schedule_connect()
 
     async def async_stop(self) -> None:
         """Disconnect and clean up callbacks."""
@@ -358,8 +379,34 @@ class PineTimeCoordinator:
         change: bluetooth.BluetoothChange,
     ) -> None:
         """Connect to the PineTime when a BLE advertisement is seen (never replay advertisement data)."""
-        if not self.connected and not self._Stopping:
+        if (
+            not self.connected
+            and not self._Stopping
+            and time.monotonic() >= self._next_connect_allowed_at
+        ):
             self._schedule_connect()
+
+    @callback
+    def _schedule_reconnect_after(self, delay: float) -> None:
+        """Schedule a single deferred reconnect check when the watch is reachable."""
+        if self._reconnect_later_cancel is not None:
+            self._reconnect_later_cancel()
+            self._reconnect_later_cancel = None
+
+        @callback
+        def _retry_connect(_now: datetime) -> None:
+            self._reconnect_later_cancel = None
+            if (
+                not self.connected
+                and not self._Stopping
+                and bluetooth.async_ble_device_from_address(
+                    self.hass, self.address, connectable=True
+                )
+                is not None
+            ):
+                self._schedule_connect()
+
+        self._reconnect_later_cancel = async_call_later(self.hass, delay, _retry_connect)
 
     @callback
     def _schedule_connect(self) -> None:
@@ -368,42 +415,70 @@ class PineTimeCoordinator:
 
     async def _async_connect_loop(self) -> None:
         """Establish BLE GATT connection to the watch when in range."""
-        if self._Stopping or self._connect_lock.locked():
+        if (
+            self._Stopping
+            or self._connect_lock.locked()
+            or time.monotonic() < self._next_connect_allowed_at
+        ):
             return
 
         async with self._connect_lock:
-            if self._client and self._client.is_connected:
+            if (
+                self._Stopping
+                or (self._client and self._client.is_connected)
+                or time.monotonic() < self._next_connect_allowed_at
+            ):
                 return
 
             ble_device = bluetooth.async_ble_device_from_address(
                 self.hass, self.address, connectable=True
-            ) or bluetooth.async_ble_device_from_address(
-                self.hass, self.address, connectable=False
             )
+            if ble_device is None:
+                _LOGGER.debug(
+                    "PineTime %s is not currently reachable; waiting for advertisement",
+                    self.address,
+                )
+                return
+
+            def _get_ble_device() -> Any:
+                return bluetooth.async_ble_device_from_address(
+                    self.hass, self.address, connectable=True
+                )
 
             client: BleakClient | None = None
             try:
-                if ble_device is not None:
-                    _LOGGER.info("Connecting to PineTime at %s via HA Bluetooth", self.address)
-                    client = await establish_connection(
-                        BleakClient,
-                        ble_device,
-                        self.address,
-                        disconnected_callback=self._on_disconnected,
-                        max_attempts=2,
+                _LOGGER.info("Connecting to PineTime at %s via HA Bluetooth", self.address)
+                use_cache = not self._force_refresh_services
+                client = await establish_connection(
+                    BleakClientWithServiceCache,
+                    ble_device,
+                    self.address,
+                    disconnected_callback=self._on_disconnected,
+                    max_attempts=3,
+                    use_services_cache=use_cache,
+                    ble_device_callback=_get_ble_device,
+                )
+
+                cmd_char = client.services.get_characteristic(HA_CMD_CHAR_UUID)
+                state_char = client.services.get_characteristic(HA_STATE_CHAR_UUID)
+                if cmd_char is None or state_char is None:
+                    self._force_refresh_services = True
+                    if hasattr(client, "clear_cache"):
+                        try:
+                            await client.clear_cache()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    raise BleakError(
+                        "Home Assistant GATT characteristics missing (stale cache or incomplete discovery)"
                     )
-                else:
-                    # Fallback if BlueZ already holds the connection across an HA Core restart
-                    _LOGGER.info("Connecting to PineTime at %s via direct BlueZ address", self.address)
-                    client = BleakClient(
-                        self.address,
-                        disconnected_callback=self._on_disconnected,
-                        timeout=10.0,
-                    )
-                    await client.connect()
+
+                await client.start_notify(HA_CMD_CHAR_UUID, self._on_gatt_notify)
 
                 self._client = client
                 self.connected = True
+                self._force_refresh_services = False
+                self._consecutive_failures = 0
+                self._next_connect_allowed_at = 0.0
                 self._processed_seqs.clear()
                 self._last_sent_payloads.clear()
                 _LOGGER.info("Connected to PineTime at %s", self.address)
@@ -419,44 +494,63 @@ class PineTimeCoordinator:
                 except Exception:  # noqa: BLE001
                     pass
 
-                # 3. Push current Home Assistant states, names & temperatures to the watch first
+                # 3. Push current Home Assistant states, names & temperatures to the watch
                 await self.async_sync_all_to_watch(force=True)
                 self._notify_listeners()
 
-                # 4. Subscribe to real-time commands from the watch
-                await client.start_notify(HA_CMD_CHAR_UUID, self._on_gatt_notify)
-
             except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("PineTime %s connect attempt failed: %s", self.address, err)
+                self._consecutive_failures += 1
+                backoff = CONNECT_BACKOFF_SECONDS[
+                    min(self._consecutive_failures - 1, len(CONNECT_BACKOFF_SECONDS) - 1)
+                ]
+                self._next_connect_allowed_at = time.monotonic() + backoff
+                if self._consecutive_failures == 1 or self._force_refresh_services:
+                    _LOGGER.warning(
+                        "PineTime %s connect attempt failed (retrying in %.0fs): %s",
+                        self.address,
+                        backoff,
+                        err,
+                    )
+                else:
+                    _LOGGER.debug(
+                        "PineTime %s connect attempt #%d failed (retrying in %.0fs): %s",
+                        self.address,
+                        self._consecutive_failures,
+                        backoff,
+                        err,
+                    )
                 if client is not None:
                     try:
                         await client.disconnect()
                     except Exception:  # noqa: BLE001
                         pass
+                if self._force_refresh_services or self._consecutive_failures >= 2:
+                    try:
+                        await close_stale_connections_by_address(self.address)
+                    except Exception:  # noqa: BLE001
+                        pass
                 self._client = None
                 self.connected = False
+                self._notify_listeners()
+                if not self._Stopping:
+                    self._schedule_reconnect_after(backoff)
 
-    def _on_disconnected(self, _client: BleakClient) -> None:
+    def _on_disconnected(self, client: BleakClient) -> None:
         """Handle watch going out of range, disconnecting, or triggering BT Restart."""
-        _LOGGER.info("PineTime %s disconnected", self.address)
+        if self._client is not None and client is not self._client:
+            return
+        was_connected = self.connected
         self._client = None
         self.connected = False
         self._processed_seqs.clear()
         self._last_sent_payloads.clear()
         self._notify_listeners()
 
-        # Schedule a quick reconnect attempt (2s) so watch-initiated BT Restart reconnects immediately
-        if not self._Stopping:
-            if self._reconnect_later_cancel is not None:
-                self._reconnect_later_cancel()
-
-            @callback
-            def _retry_connect(_now: datetime) -> None:
-                self._reconnect_later_cancel = None
-                if not self.connected and not self._Stopping:
-                    self._schedule_connect()
-
-            self._reconnect_later_cancel = async_call_later(self.hass, 2.0, _retry_connect)
+        if was_connected:
+            _LOGGER.info("PineTime %s disconnected", self.address)
+            # Schedule a gentle reconnect check so watch-initiated BT Restart recovers cleanly
+            if not self._Stopping:
+                self._schedule_reconnect_after(3.0)
 
     async def _async_sync_time(self, client: BleakClient) -> None:
         """Write Raspberry Pi local time to the PineTime BLE Current Time Service."""
@@ -759,23 +853,31 @@ class PineTimeCoordinator:
 
     async def async_write_watch_state(
         self, payload: str | bytes, slot_key: str | None = None, force: bool = True
-    ) -> None:
+    ) -> bool:
         """Write an ASCII or binary state update to HA_STATE_CHAR_UUID on the watch."""
         if not self._client or not self._client.is_connected:
-            return
+            return False
         if not force and slot_key is not None:
             if self._last_sent_payloads.get(slot_key) == payload:
-                return
+                return True
         data = payload.encode("utf-8") if isinstance(payload, str) else payload
         async with self._write_lock:
             if not self._client or not self._client.is_connected:
-                return
+                return False
             try:
                 await self._client.write_gatt_char(HA_STATE_CHAR_UUID, data, response=True)
                 if slot_key is not None:
                     self._last_sent_payloads[slot_key] = payload
+                return True
             except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("Failed writing '%s' to PineTime: %s", payload, err)
+                if "not found" in str(err).lower():
+                    self._force_refresh_services = True
+                    _LOGGER.warning("Failed writing '%s' to PineTime: %s", payload, err)
+                elif self._client and self._client.is_connected:
+                    _LOGGER.warning("Failed writing '%s' to PineTime: %s", payload, err)
+                else:
+                    _LOGGER.debug("Write '%s' skipped after PineTime disconnect: %s", payload, err)
+                return False
 
     async def async_set_light_from_ha(
         self,
@@ -850,36 +952,40 @@ class PineTimeCoordinator:
         if screen_id in (None, 0, 1):
             for i in range(6):
                 name = self.get_light_name(i)
-                await self.async_write_watch_state(
+                if not await self.async_write_watch_state(
                     f"L:{i}:{self.light_brightness[i]}:{self.light_color_temp[i]}:{name}",
                     slot_key=f"L:{i}",
                     force=force,
-                )
+                ):
+                    return
 
         # 2. Sync 6 Switches (state and custom 8-char name)
         if screen_id in (None, 0, 2):
             for i in range(6):
                 name = self.get_switch_name(i)
-                await self.async_write_watch_state(
+                if not await self.async_write_watch_state(
                     f"S:{i}:{1 if self.switch_states[i] else 0}:{name}",
                     slot_key=f"S:{i}",
                     force=force,
-                )
+                ):
+                    return
 
         # 3. Sync Thermostat
         if screen_id in (None, 0, 3):
             if self.thermostat_current is not None:
-                await self.async_write_watch_state(
+                if not await self.async_write_watch_state(
                     f"T:{self.thermostat_target}:{self.thermostat_current:.1f}",
                     slot_key="T",
                     force=force,
-                )
+                ):
+                    return
             else:
-                await self.async_write_watch_state(
+                if not await self.async_write_watch_state(
                     bytes([0x04, self.thermostat_target]),
                     slot_key="T",
                     force=force,
-                )
+                ):
+                    return
 
         # 4. Sync 6 Room Temperature sensors (always syncs custom name even if no sensor is set)
         if screen_id in (None, 0, 4):
@@ -895,17 +1001,19 @@ class PineTimeCoordinator:
                             val_str = str(st.attributes.get("temperature", ""))
                         try:
                             temp_c = float(val_str)
-                            await self.async_write_watch_state(
+                            if not await self.async_write_watch_state(
                                 f"{i}:{label}:{temp_c:.1f}",
                                 slot_key=f"TEMP:{i}",
                                 force=force,
-                            )
+                            ):
+                                return
                             sent_val = True
                         except (ValueError, TypeError):
                             pass
                 if not sent_val:
-                    await self.async_write_watch_state(
+                    if not await self.async_write_watch_state(
                         f"{i}:{label}:--",
                         slot_key=f"TEMP:{i}",
                         force=force,
-                    )
+                    ):
+                        return
