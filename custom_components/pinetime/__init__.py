@@ -57,6 +57,10 @@ _LOGGER = logging.getLogger(__name__)
 
 CONNECT_BACKOFF_SECONDS: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0)
 
+
+class _GattCacheError(BleakError):
+    """Raised when connected GATT services are incomplete or stale."""
+
 PLATFORMS: list[Platform] = [
     Platform.LIGHT,
     Platform.SWITCH,
@@ -185,6 +189,7 @@ class PineTimeCoordinator:
         self._sync_debounce_cancel: CALLBACK_TYPE | None = None
         self._reconnect_later_cancel: CALLBACK_TYPE | None = None
         self._force_refresh_services: bool = False
+        self._cache_miss_retries: int = 0
         self._consecutive_failures: int = 0
         self._next_connect_allowed_at: float = 0.0
         self._last_sent_payloads: dict[str, str | bytes] = {}
@@ -266,11 +271,8 @@ class PineTimeCoordinator:
             self.connected = False
             self._notify_listeners()
         if not self.connected and time.monotonic() >= self._next_connect_allowed_at:
-            if (
-                bluetooth.async_ble_device_from_address(
-                    self.hass, self.address, connectable=True
-                )
-                is not None
+            if bluetooth.async_address_present(
+                self.hass, self.address, connectable=True
             ):
                 self._schedule_connect()
 
@@ -399,10 +401,9 @@ class PineTimeCoordinator:
             if (
                 not self.connected
                 and not self._Stopping
-                and bluetooth.async_ble_device_from_address(
+                and bluetooth.async_address_present(
                     self.hass, self.address, connectable=True
                 )
-                is not None
             ):
                 self._schedule_connect()
 
@@ -428,6 +429,15 @@ class PineTimeCoordinator:
                 or (self._client and self._client.is_connected)
                 or time.monotonic() < self._next_connect_allowed_at
             ):
+                return
+
+            if not bluetooth.async_address_present(
+                self.hass, self.address, connectable=True
+            ):
+                _LOGGER.debug(
+                    "PineTime %s is not currently present in any live scanner; waiting for advertisement",
+                    self.address,
+                )
                 return
 
             ble_device = bluetooth.async_ble_device_from_address(
@@ -468,7 +478,7 @@ class PineTimeCoordinator:
                             await client.clear_cache()
                         except Exception:  # noqa: BLE001
                             pass
-                    raise BleakError(
+                    raise _GattCacheError(
                         "Home Assistant GATT characteristics missing (stale cache or incomplete discovery)"
                     )
 
@@ -477,6 +487,7 @@ class PineTimeCoordinator:
                 self._client = client
                 self.connected = True
                 self._force_refresh_services = False
+                self._cache_miss_retries = 0
                 self._consecutive_failures = 0
                 self._next_connect_allowed_at = 0.0
                 self._processed_seqs.clear()
@@ -499,12 +510,27 @@ class PineTimeCoordinator:
                 self._notify_listeners()
 
             except Exception as err:  # noqa: BLE001
-                self._consecutive_failures += 1
-                backoff = CONNECT_BACKOFF_SECONDS[
-                    min(self._consecutive_failures - 1, len(CONNECT_BACKOFF_SECONDS) - 1)
-                ]
+                if isinstance(err, _GattCacheError):
+                    self._cache_miss_retries += 1
+                    if self._cache_miss_retries == 1:
+                        backoff = 2.0
+                    else:
+                        self._consecutive_failures += 1
+                        backoff = CONNECT_BACKOFF_SECONDS[
+                            min(self._consecutive_failures - 1, len(CONNECT_BACKOFF_SECONDS) - 1)
+                        ]
+                else:
+                    self._cache_miss_retries = 0
+                    self._consecutive_failures += 1
+                    backoff = CONNECT_BACKOFF_SECONDS[
+                        min(self._consecutive_failures - 1, len(CONNECT_BACKOFF_SECONDS) - 1)
+                    ]
                 self._next_connect_allowed_at = time.monotonic() + backoff
-                if self._consecutive_failures == 1 or self._force_refresh_services:
+                if (
+                    self._consecutive_failures == 1
+                    or isinstance(err, _GattCacheError)
+                    or self._force_refresh_services
+                ):
                     _LOGGER.warning(
                         "PineTime %s connect attempt failed (retrying in %.0fs): %s",
                         self.address,
