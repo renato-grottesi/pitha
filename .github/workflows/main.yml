@@ -7,11 +7,17 @@ on:
     paths-ignore:
       - 'doc/**'
       - '**.md'
+      - 'custom_components/**'
+      - 'hacs.json'
+      - '.github/workflows/hacs.yml'
   pull_request:
     branches: [ main ]
     paths-ignore:
       - 'doc/**'
       - '**.md'
+      - 'custom_components/**'
+      - 'hacs.json'
+      - '.github/workflows/hacs.yml'
 
 jobs:
   build-firmware:
@@ -79,7 +85,10 @@ jobs:
           name: PITHA resources ${{ env.REF_NAME }}
           path: ./build/output/infinitime-resources-*.zip
 
+  # Disabled: upstream InfiniTimeOrg/InfiniSim does not include PITHA's
+  # HomeAssistantService, CookingTimerController, PomodoroController, or NimbleController additions.
   build-simulator:
+    if: false
     runs-on: ubuntu-22.04
     steps:
     - name: Install SDL2 and libpng development package
