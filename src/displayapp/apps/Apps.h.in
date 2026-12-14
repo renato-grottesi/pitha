@@ -22,6 +22,9 @@ namespace Pinetime {
       Paddle,
       Twos,
       HeartRate,
+#ifdef PINETIME_ENABLE_HR_CAL
+      HeartRateCal,
+#endif
       Navigation,
       StopWatch,
       Metronome,
@@ -90,7 +93,11 @@ namespace Pinetime {
     using UserAppTypes = TypeList<@USERAPP_TYPES@>;
     using TimeAppTypes = TypeList<Apps::Pomodoro, Apps::StopWatch, Apps::Alarm, Apps::Timer, Apps::CookingTimer>;
     using GameAppTypes = TypeList<Apps::Paddle, Apps::Twos, Apps::Dice, Apps::Breakout>;
+#ifdef PINETIME_ENABLE_HR_CAL
+    using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps, Apps::HeartRateCal>;
+#else
     using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps>;
+#endif
     using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel>;
     using HomeAssistantAppTypes = TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::HaBtRestart>;
 

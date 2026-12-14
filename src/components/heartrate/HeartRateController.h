@@ -2,6 +2,12 @@
 
 #include <cstdint>
 #include <components/ble/HeartRateService.h>
+#ifdef PINETIME_ENABLE_HR_CAL
+  #include <array>
+  #include <atomic>
+  #include <cstddef>
+  #include <components/heartrate/HeartRateCalTypes.h>
+#endif
 
 namespace Pinetime {
   namespace Applications {
@@ -17,10 +23,33 @@ namespace Pinetime {
     public:
       enum class States : uint8_t { Stopped, NotEnoughData, NoTouch, Running };
 
+#ifdef PINETIME_ENABLE_HR_CAL
+      static constexpr size_t CalRingCapacity = 64;
+#endif
+
       HeartRateController() = default;
       void Enable();
       void Disable();
       void Update(States newState, uint8_t heartRate);
+
+#ifdef PINETIME_ENABLE_HR_CAL
+      void StartCalibration(uint8_t presetId);
+      void StopCalibration();
+      bool PushCalSample(const HrCalSample& sample);
+      bool PopCalSample(HrCalSample& sample);
+      void SetCalibrating(bool active) {
+        calibrating.store(active, std::memory_order_release);
+      }
+      bool IsCalibrating() const {
+        return calibrating.load(std::memory_order_acquire);
+      }
+      uint8_t CalPresetId() const {
+        return calPresetId.load(std::memory_order_acquire);
+      }
+      uint32_t CalDroppedSamples() const {
+        return calDropped.load(std::memory_order_acquire);
+      }
+#endif
 
       void SetHeartRateTask(Applications::HeartRateTask* task);
 
@@ -39,6 +68,15 @@ namespace Pinetime {
       States state = States::Stopped;
       uint8_t heartRate = 0;
       Pinetime::Controllers::HeartRateService* service = nullptr;
+
+#ifdef PINETIME_ENABLE_HR_CAL
+      std::array<HrCalSample, CalRingCapacity> calRing {};
+      std::atomic<uint16_t> calHead {0};
+      std::atomic<uint16_t> calTail {0};
+      std::atomic<uint32_t> calDropped {0};
+      std::atomic<uint8_t> calPresetId {0};
+      std::atomic<bool> calibrating {false};
+#endif
     };
   }
 }

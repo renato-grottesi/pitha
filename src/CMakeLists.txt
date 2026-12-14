@@ -827,6 +827,12 @@ add_link_options(-Wl,-wrap=malloc -Wl,-wrap=free -Wl,-wrap=calloc -Wl,-wrap=real
 # Target hardware configuration options
 add_definitions(-DTARGET_DEVICE_${TARGET_DEVICE})
 add_definitions(-DTARGET_DEVICE_NAME="${TARGET_DEVICE}")
+
+if(ENABLE_HR_CALIBRATION)
+  add_definitions(-DPINETIME_ENABLE_HR_CAL)
+  list(APPEND SOURCE_FILES displayapp/screens/HeartRateCal.cpp)
+  list(APPEND INCLUDE_FILES displayapp/screens/HeartRateCal.h components/heartrate/HeartRateCalTypes.h)
+endif()
 if(TARGET_DEVICE STREQUAL "PINETIME")
   add_definitions(-DDRIVER_PINMAP_PINETIME)
   add_definitions(-DCLOCK_CONFIG_LF_SRC=1) # XTAL

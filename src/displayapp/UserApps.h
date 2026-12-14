@@ -10,6 +10,9 @@
 #include "displayapp/screens/CookingTimer.h"
 #include "displayapp/screens/Dice.h"
 #include "displayapp/screens/HeartRate.h"
+#ifdef PINETIME_ENABLE_HR_CAL
+  #include "displayapp/screens/HeartRateCal.h"
+#endif
 #include "displayapp/screens/HomeAssistantLights.h"
 #include "displayapp/screens/HomeAssistantSwitches.h"
 #include "displayapp/screens/HomeAssistantTemperatures.h"

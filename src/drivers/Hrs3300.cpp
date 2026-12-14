@@ -15,10 +15,6 @@
 
 using namespace Pinetime::Drivers;
 
-namespace {
-  static constexpr uint8_t ledDriveCurrentValue = 0x2f;
-}
-
 /** Driver for the HRS3300 heart rate sensor.
  * Original implementation from wasp-os : https://github.com/wasp-os/wasp-os/blob/master/wasp/drivers/hrs3300.py
  *
@@ -33,36 +29,48 @@ void Hrs3300::Init() {
   Disable();
   vTaskDelay(100);
 
-  // HRS disabled, 50ms wait time between ADC conversion period, current 12.5mA
-  WriteRegister(static_cast<uint8_t>(Registers::Enable), 0x50);
+  // Default: 25 Hz (12.5ms wait), 12.5mA steady LED, 14-bit HRS/ALS, 4x gain (AGC-adjusted in HeartRateTask)
+  ApplyConfig(DefaultConfig());
+  WriteRegister(static_cast<uint8_t>(Registers::PDriver), currentConfig.pDriverReg);
+}
 
-  // Current 12.5mA and low nibble 0xF.
-  // Note: Setting low nibble to 0x8 per the datasheet results in
-  // modulated LED driver output. Setting to 0xF results in clean,
-  // steady output during the ADC conversion period.
-  WriteRegister(static_cast<uint8_t>(Registers::PDriver), ledDriveCurrentValue);
+void Hrs3300::ApplyConfig(const Config& config) {
+  currentConfig = config;
+  const uint8_t curEnable = ReadRegister(static_cast<uint8_t>(Registers::Enable));
+  const bool isEnabled = (curEnable & static_cast<uint8_t>(Registers::EnableHen)) != 0;
+  const uint8_t nextEnable = static_cast<uint8_t>((curEnable & static_cast<uint8_t>(Registers::EnableHen)) | (config.enableReg & 0x7f));
+  WriteRegister(static_cast<uint8_t>(Registers::Enable), nextEnable);
+  WriteRegister(static_cast<uint8_t>(Registers::Res), config.resReg);
+  WriteRegister(static_cast<uint8_t>(Registers::Hgain), config.hgainReg);
+  if (isEnabled) {
+    WriteRegister(static_cast<uint8_t>(Registers::PDriver), config.pDriverReg);
+  }
+}
 
-  // HRS and ALS both in 15-bit mode results in ~50ms LED drive period
-  // and presumably ~50ms ADC conversion period.
-  WriteRegister(static_cast<uint8_t>(Registers::Res), 0x77);
+void Hrs3300::SetAgcLevel(uint8_t level) {
+  if (level >= NumAgcLevels) {
+    level = NumAgcLevels - 1;
+  }
+  ApplyConfig(AgcLevels[level]);
+}
 
-  // Gain set to 1x
-  WriteRegister(static_cast<uint8_t>(Registers::Hgain), 0x00);
+void Hrs3300::RestoreDefaultConfig() {
+  ApplyConfig(DefaultConfig());
 }
 
 void Hrs3300::Enable() {
   NRF_LOG_INFO("ENABLE");
   auto value = ReadRegister(static_cast<uint8_t>(Registers::Enable));
-  value |= 0x80;
+  value |= static_cast<uint8_t>(Registers::EnableHen);
   WriteRegister(static_cast<uint8_t>(Registers::Enable), value);
 
-  WriteRegister(static_cast<uint8_t>(Registers::PDriver), ledDriveCurrentValue);
+  WriteRegister(static_cast<uint8_t>(Registers::PDriver), currentConfig.pDriverReg);
 }
 
 void Hrs3300::Disable() {
   NRF_LOG_INFO("DISABLE");
   auto value = ReadRegister(static_cast<uint8_t>(Registers::Enable));
-  value &= ~0x80;
+  value &= static_cast<uint8_t>(~static_cast<uint8_t>(Registers::EnableHen));
   WriteRegister(static_cast<uint8_t>(Registers::Enable), value);
 
   WriteRegister(static_cast<uint8_t>(Registers::PDriver), 0);

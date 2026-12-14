@@ -1,6 +1,7 @@
 #include "heartratetask/HeartRateTask.h"
 #include <drivers/Hrs3300.h>
 #include <components/heartrate/HeartRateController.h>
+#include <components/motion/MotionController.h>
 #include <limits>
 
 #include "utility/Math.h"
@@ -44,9 +45,16 @@ TickType_t HeartRateTask::CurrentTaskDelay() {
                       static_cast<uint64_t>((Pinetime::Controllers::Ppg::deltaTms)) <
                     std::numeric_limits<uint32_t>::max(),
                   "Overflow");
-    TickType_t elapsedTarget = Utility::RoundedDiv(static_cast<uint32_t>(configTICK_RATE_HZ / 2) * (static_cast<uint32_t>(count) + 1U) *
-                                                     static_cast<uint32_t>((Pinetime::Controllers::Ppg::deltaTms)),
-                                                   static_cast<uint32_t>(1000 / 2));
+#ifdef PINETIME_ENABLE_HR_CAL
+    const uint32_t sampleIndex = (state == States::Calibrating) ? static_cast<uint32_t>(count) : (static_cast<uint32_t>(count) + 1U);
+    const uint32_t periodMs = (state == States::Calibrating) ? static_cast<uint32_t>(activeSamplePeriodMs)
+                                                             : static_cast<uint32_t>(Pinetime::Controllers::Ppg::deltaTms);
+#else
+    const uint32_t sampleIndex = static_cast<uint32_t>(count) + 1U;
+    const uint32_t periodMs = static_cast<uint32_t>(Pinetime::Controllers::Ppg::deltaTms);
+#endif
+    TickType_t elapsedTarget =
+      Utility::RoundedDiv(static_cast<uint32_t>(configTICK_RATE_HZ / 2) * sampleIndex * periodMs, static_cast<uint32_t>(1000 / 2));
 
     // On count overflow, reset both count and start time
     // Count is 16bit to avoid overflow in elapsedTarget
@@ -77,6 +85,9 @@ TickType_t HeartRateTask::CurrentTaskDelay() {
       return 0;
     case States::BackgroundMeasuring:
     case States::ForegroundMeasuring:
+#ifdef PINETIME_ENABLE_HR_CAL
+    case States::Calibrating:
+#endif
       return CalculateSleepTicks();
   }
   // Needed to keep dumb compiler happy, this is unreachable
@@ -86,15 +97,16 @@ TickType_t HeartRateTask::CurrentTaskDelay() {
 
 HeartRateTask::HeartRateTask(Drivers::Hrs3300& heartRateSensor,
                              Controllers::HeartRateController& controller,
-                             Controllers::Settings& settings)
-  : heartRateSensor {heartRateSensor}, controller {controller}, settings {settings} {
+                             Controllers::Settings& settings,
+                             Controllers::MotionController& motionController)
+  : heartRateSensor {heartRateSensor}, controller {controller}, settings {settings}, motionController {motionController} {
 }
 
 void HeartRateTask::Start() {
   messageQueue = xQueueCreate(10, 1);
   controller.SetHeartRateTask(this);
 
-  if (pdPASS != xTaskCreate(HeartRateTask::Process, "Heartrate", 500, this, 1, &taskHandle)) {
+  if (pdPASS != xTaskCreate(HeartRateTask::Process, "Heartrate", 640, this, 1, &taskHandle)) {
     APP_ERROR_HANDLER(NRF_ERROR_NO_MEM);
   }
 }
@@ -118,10 +130,15 @@ void HeartRateTask::Work() {
     if (xQueueReceive(messageQueue, &msg, delay) == pdTRUE) {
       switch (msg) {
         case Messages::GoToSleep:
-          // Ignore power state changes when disabled
+#ifdef PINETIME_ENABLE_HR_CAL
+          if (state == States::Calibrating || state == States::Disabled) {
+            break;
+          }
+#else
           if (state == States::Disabled) {
             break;
           }
+#endif
           // State is necessarily ForegroundMeasuring
           // As previously screen was on and measurement is enabled
           if (BackgroundMeasurementNeeded()) {
@@ -131,13 +148,24 @@ void HeartRateTask::Work() {
           }
           break;
         case Messages::WakeUp:
-          // Ignore power state changes when disabled
+#ifdef PINETIME_ENABLE_HR_CAL
+          if (state == States::Calibrating || state == States::Disabled) {
+            break;
+          }
+#else
           if (state == States::Disabled) {
             break;
           }
+#endif
           newState = States::ForegroundMeasuring;
           break;
         case Messages::Enable:
+#ifdef PINETIME_ENABLE_HR_CAL
+          if (state == States::Calibrating) {
+            stateBeforeCalibration = States::ForegroundMeasuring;
+            break;
+          }
+#endif
           // Can only be enabled when the screen is on
           // If this constraint is somehow violated, the unexpected state
           // will self-resolve at the next screen on event
@@ -145,8 +173,27 @@ void HeartRateTask::Work() {
           valueCurrentlyShown = false;
           break;
         case Messages::Disable:
+#ifdef PINETIME_ENABLE_HR_CAL
+          if (state == States::Calibrating) {
+            stateBeforeCalibration = States::Disabled;
+            break;
+          }
+#endif
           newState = States::Disabled;
           break;
+#ifdef PINETIME_ENABLE_HR_CAL
+        case Messages::StartCalibration:
+          if (state != States::Calibrating) {
+            stateBeforeCalibration = state;
+          }
+          newState = States::Calibrating;
+          break;
+        case Messages::StopCalibration:
+          if (state == States::Calibrating) {
+            newState = stateBeforeCalibration;
+          }
+          break;
+#endif
       }
     }
     if (newState == States::Waiting && BackgroundMeasurementNeeded()) {
@@ -156,6 +203,19 @@ void HeartRateTask::Work() {
     }
 
     // Apply state transition (switch sensor on/off)
+#ifdef PINETIME_ENABLE_HR_CAL
+    if (newState == States::Calibrating && state != States::Calibrating) {
+      if (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring) {
+        StopMeasurement();
+      }
+      StartCalibrationMeasurement();
+    } else if (state == States::Calibrating && newState != States::Calibrating) {
+      StopCalibrationMeasurement();
+      if (newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring) {
+        StartMeasurement();
+      }
+    } else
+#endif
     if ((newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring) &&
         (state == States::Waiting || state == States::Disabled)) {
       StartMeasurement();
@@ -165,6 +225,12 @@ void HeartRateTask::Work() {
     }
     state = newState;
 
+#ifdef PINETIME_ENABLE_HR_CAL
+    if (state == States::Calibrating) {
+      HandleCalibrationData();
+      count++;
+    } else
+#endif
     if (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring) {
       HandleSensorData();
       count++;
@@ -179,9 +245,14 @@ void HeartRateTask::PushMessage(HeartRateTask::Messages msg) {
 }
 
 void HeartRateTask::StartMeasurement() {
+  agcLevel = Drivers::Hrs3300::DefaultAgcLevel;
+  agcHighCount = 0;
+  agcLowCount = 0;
+  agcCooldownSamples = 12; // Wait 0.48s after sensor enable before AGC adjusts
+  heartRateSensor.SetAgcLevel(agcLevel);
   heartRateSensor.Enable();
   ppg.Reset(true);
-  vTaskDelay(100);
+  vTaskDelay(pdMS_TO_TICKS(50));
   measurementSucceeded = false;
   count = 0;
   measurementStartTime = xTaskGetTickCount();
@@ -190,33 +261,154 @@ void HeartRateTask::StartMeasurement() {
 void HeartRateTask::StopMeasurement() {
   heartRateSensor.Disable();
   ppg.Reset(true);
-  vTaskDelay(100);
+  vTaskDelay(pdMS_TO_TICKS(50));
 }
 
-void HeartRateTask::HandleSensorData() {
-  auto sensorData = heartRateSensor.ReadHrsAls();
-  int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
-  int bpm = ppg.HeartRate();
-
-  // Ambient light detected
-  if (ambient > 0) {
-    // Reset all DAQ buffers
-    ppg.Reset(true);
-    controller.Update(Controllers::HeartRateController::States::NotEnoughData, bpm);
-    bpm = 0;
-    valueCurrentlyShown = false;
+void HeartRateTask::UpdateAgc(uint16_t hrs, uint16_t als) {
+  if (agcCooldownSamples > 0) {
+    agcCooldownSamples--;
+    return;
   }
 
-  // Reset requested, or not enough data
+  // Empirical HRS3300 14-bit behavior:
+  //   1. ADC ceiling: HRS + ALS rails at 16383
+  //   2. Pre-PGA photodiode cliff: HRS / HGAIN compresses hard above ~3500
+  // Keep both HRS + ALS <= 12500 and HRS / HGAIN <= 2900.
+  const uint32_t totalCounts = static_cast<uint32_t>(hrs) + static_cast<uint32_t>(als);
+  const uint32_t gain = Drivers::Hrs3300::AgcGainMult[agcLevel];
+  const uint32_t maxPreGainHrs = 2900U * gain;
+  const bool tooHigh = (totalCounts > 12500U) || (hrs > maxPreGainHrs);
+  const bool tooLow = (hrs < 2200U) && (hrs > 120U) && (hrs < (1400U * gain));
+
+  if (tooHigh && agcLevel > 0) {
+    agcLowCount = 0;
+    if (++agcHighCount >= 8U) { // 0.32s sustained near-saturation -> step down
+      agcLevel--;
+      agcHighCount = 0;
+      agcCooldownSamples = 75; // 3.0s hysteresis
+      heartRateSensor.SetAgcLevel(agcLevel);
+      ppg.NotifyGainChanged();
+    }
+  } else if (tooLow && (agcLevel + 1U) < Drivers::Hrs3300::NumAgcLevels) {
+    agcHighCount = 0;
+    if (++agcLowCount >= 25U) { // 1.0s sustained weak on-wrist signal -> step up
+      agcLevel++;
+      agcLowCount = 0;
+      agcCooldownSamples = 75; // 3.0s hysteresis
+      heartRateSensor.SetAgcLevel(agcLevel);
+      ppg.NotifyGainChanged();
+    }
+  } else {
+    agcHighCount = 0;
+    agcLowCount = 0;
+  }
+}
+
+#ifdef PINETIME_ENABLE_HR_CAL
+void HeartRateTask::StartCalibrationMeasurement() {
+  activePresetId = controller.CalPresetId();
+  if (activePresetId >= Controllers::NumHrCalPresets) {
+    activePresetId = 0;
+  }
+  const auto& preset = Controllers::HrCalPresets[activePresetId];
+  activeSamplePeriodMs = preset.samplePeriodMs;
+
+  heartRateSensor.Disable();
+  if (activePresetId == Controllers::HrCalPresetAutoAgc) {
+    agcLevel = Drivers::Hrs3300::DefaultAgcLevel;
+    agcHighCount = 0;
+    agcLowCount = 0;
+    agcCooldownSamples = 12;
+    heartRateSensor.SetAgcLevel(agcLevel);
+  } else {
+    heartRateSensor.ApplyConfig({preset.enableReg, preset.pDriverReg, preset.resReg, preset.hgainReg});
+  }
+  heartRateSensor.Enable();
+  ppg.Reset(true);
+  lastCalStockBpm = 0;
+  vTaskDelay(pdMS_TO_TICKS(50));
+
+  count = 0;
+  calStartTick = xTaskGetTickCount();
+  measurementStartTime = calStartTick;
+  controller.SetCalibrating(true);
+}
+
+void HeartRateTask::StopCalibrationMeasurement() {
+  heartRateSensor.Disable();
+  heartRateSensor.RestoreDefaultConfig();
+  ppg.Reset(true);
+  activeSamplePeriodMs = Controllers::Ppg::deltaTms;
+  lastCalStockBpm = 0;
+  controller.SetCalibrating(false);
+  vTaskDelay(pdMS_TO_TICKS(50));
+}
+
+void HeartRateTask::HandleCalibrationData() {
+  const TickType_t now = xTaskGetTickCount();
+  const uint32_t dtMs = static_cast<uint32_t>((static_cast<uint64_t>(now - calStartTick) * 1000ULL) / configTICK_RATE_HZ);
+  const auto sensorData = heartRateSensor.ReadHrsAls();
+  if (activePresetId == Controllers::HrCalPresetAutoAgc) {
+    UpdateAgc(sensorData.hrs, sensorData.als);
+  }
+
+  const int16_t ax = motionController.X();
+  const int16_t ay = motionController.Y();
+  const int16_t az = motionController.Z();
+
+  uint8_t flags = static_cast<uint8_t>((activePresetId & 0x07U) << 1U);
+  if (activeSamplePeriodMs == Controllers::Ppg::deltaTms) {
+    const int8_t offWrist = ppg.Preprocess(sensorData.hrs, sensorData.als, ax, ay, az);
+    const int bpm = ppg.HeartRate();
+    if (offWrist > 0) {
+      flags |= 0x01U;
+      ppg.Reset(true);
+      lastCalStockBpm = 0;
+    } else if (bpm == -1) {
+      lastCalStockBpm = 0;
+    } else if (bpm > 0) {
+      lastCalStockBpm = static_cast<uint8_t>(bpm > 255 ? 255 : bpm);
+    }
+  }
+
+  Controllers::HrCalSample sample {};
+  sample.dtMs = dtMs;
+  sample.hrs = sensorData.hrs;
+  sample.als = sensorData.als;
+  sample.ax = ax;
+  sample.ay = ay;
+  sample.az = az;
+  sample.stockBpm = lastCalStockBpm;
+  sample.flags = flags;
+  controller.PushCalSample(sample);
+}
+#endif
+
+void HeartRateTask::HandleSensorData() {
+  const auto sensorData = heartRateSensor.ReadHrsAls();
+  UpdateAgc(sensorData.hrs, sensorData.als);
+
+  const int8_t offWrist =
+    ppg.Preprocess(sensorData.hrs, sensorData.als, motionController.X(), motionController.Y(), motionController.Z());
+  int bpm = ppg.HeartRate();
+
+  // Sustained off-wrist or blinding ambient light
+  if (offWrist > 0) {
+    ppg.Reset(true);
+    controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
+    bpm = 0;
+    valueCurrentlyShown = false;
+    return;
+  }
+
+  // Lock lost or initial buffer fill
   if (bpm == -1) {
-    // Reset all DAQ buffers except HRS buffer
-    ppg.Reset(false);
-    // Set HR to zero and update
+    // Keep DAQ buffer & HMM posterior warm so re-lock is fast once motion subsides
     bpm = 0;
     controller.Update(Controllers::HeartRateController::States::Running, bpm);
     valueCurrentlyShown = false;
   } else if (bpm == -2) {
-    // Not enough data
+    // Not enough data yet (initial 4.5s window)
     bpm = 0;
     if (!valueCurrentlyShown) {
       controller.Update(Controllers::HeartRateController::States::NotEnoughData, bpm);

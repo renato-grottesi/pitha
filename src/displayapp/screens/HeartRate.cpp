@@ -78,7 +78,10 @@ void HeartRate::Refresh() {
   lastState = heartRateController.State();
   lastHr = heartRateController.HeartRate();
 
-  if (lastState.IsUpdated() || lastHr.IsUpdated()) {
+  const bool stateUpdated = lastState.IsUpdated();
+  const bool hrUpdated = lastHr.IsUpdated();
+
+  if (stateUpdated || hrUpdated) {
     const auto state = lastState.Get();
     const uint8_t hr = lastHr.Get();
     if (state == Controllers::HeartRateController::States::NoTouch || state == Controllers::HeartRateController::States::NotEnoughData ||
@@ -89,7 +92,7 @@ void HeartRate::Refresh() {
     }
   }
 
-  if (lastState.IsUpdated()) {
+  if (stateUpdated) {
     lv_label_set_text_static(label_status, ToString(lastState.Get()));
     lv_obj_align(label_status, label_hr, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
   }
