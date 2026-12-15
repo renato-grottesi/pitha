@@ -4,11 +4,36 @@
 
 using namespace Pinetime::Controllers;
 
-void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate) {
+void HeartRateController::Update(HeartRateController::States newState, uint8_t heartRate, uint16_t bpmTenth) {
   this->state = newState;
   if (this->heartRate != heartRate) {
     this->heartRate = heartRate;
-    service->OnNewHeartRateValue(heartRate);
+    if (service != nullptr) {
+      service->OnNewHeartRateValue(heartRate);
+    }
+  }
+  if (newState == States::Running && heartRate > 0U) {
+    const SampleCallback cb = sampleCallback.load(std::memory_order_acquire);
+    if (cb != nullptr) {
+      const uint16_t tenth = (bpmTenth > 0U) ? bpmTenth : static_cast<uint16_t>(heartRate) * 10U;
+      cb(sampleCallbackCtx, tenth);
+    }
+  }
+}
+
+void HeartRateController::SetKeepRunningWhileSleeping(bool keepRunning) {
+  keepRunningWhileSleeping.store(keepRunning, std::memory_order_release);
+  if (!keepRunning && task != nullptr) {
+    task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::SleepHoldReleased);
+  }
+}
+
+void HeartRateController::SetSampleCallback(SampleCallback cb, void* ctx) {
+  if (cb != nullptr) {
+    sampleCallbackCtx = ctx;
+    sampleCallback.store(cb, std::memory_order_release);
+  } else {
+    sampleCallback.store(nullptr, std::memory_order_release);
   }
 }
 

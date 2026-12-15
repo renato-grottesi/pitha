@@ -1,10 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <components/ble/HeartRateService.h>
 #ifdef PINETIME_ENABLE_HR_CAL
   #include <array>
-  #include <atomic>
   #include <cstddef>
   #include <components/heartrate/HeartRateCalTypes.h>
 #endif
@@ -22,6 +22,7 @@ namespace Pinetime {
     class HeartRateController {
     public:
       enum class States : uint8_t { Stopped, NotEnoughData, NoTouch, Running };
+      using SampleCallback = void (*)(void* ctx, uint16_t bpmTenth);
 
 #ifdef PINETIME_ENABLE_HR_CAL
       static constexpr size_t CalRingCapacity = 64;
@@ -30,7 +31,14 @@ namespace Pinetime {
       HeartRateController() = default;
       void Enable();
       void Disable();
-      void Update(States newState, uint8_t heartRate);
+      void Update(States newState, uint8_t heartRate, uint16_t bpmTenth = 0);
+
+      void SetKeepRunningWhileSleeping(bool keepRunning);
+      bool KeepRunningWhileSleeping() const {
+        return keepRunningWhileSleeping.load(std::memory_order_acquire);
+      }
+
+      void SetSampleCallback(SampleCallback cb, void* ctx);
 
 #ifdef PINETIME_ENABLE_HR_CAL
       void StartCalibration(uint8_t presetId);
@@ -68,6 +76,9 @@ namespace Pinetime {
       States state = States::Stopped;
       uint8_t heartRate = 0;
       Pinetime::Controllers::HeartRateService* service = nullptr;
+      std::atomic<bool> keepRunningWhileSleeping {false};
+      std::atomic<SampleCallback> sampleCallback {nullptr};
+      void* sampleCallbackCtx = nullptr;
 
 #ifdef PINETIME_ENABLE_HR_CAL
       std::array<HrCalSample, CalRingCapacity> calRing {};

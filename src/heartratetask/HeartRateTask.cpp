@@ -130,6 +130,7 @@ void HeartRateTask::Work() {
     if (xQueueReceive(messageQueue, &msg, delay) == pdTRUE) {
       switch (msg) {
         case Messages::GoToSleep:
+          screenAsleep = true;
 #ifdef PINETIME_ENABLE_HR_CAL
           if (state == States::Calibrating || state == States::Disabled) {
             break;
@@ -139,6 +140,9 @@ void HeartRateTask::Work() {
             break;
           }
 #endif
+          if (controller.KeepRunningWhileSleeping()) {
+            break;
+          }
           // State is necessarily ForegroundMeasuring
           // As previously screen was on and measurement is enabled
           if (BackgroundMeasurementNeeded()) {
@@ -148,6 +152,7 @@ void HeartRateTask::Work() {
           }
           break;
         case Messages::WakeUp:
+          screenAsleep = false;
 #ifdef PINETIME_ENABLE_HR_CAL
           if (state == States::Calibrating || state == States::Disabled) {
             break;
@@ -158,6 +163,15 @@ void HeartRateTask::Work() {
           }
 #endif
           newState = States::ForegroundMeasuring;
+          break;
+        case Messages::SleepHoldReleased:
+          if (screenAsleep && !controller.KeepRunningWhileSleeping() && state == States::ForegroundMeasuring) {
+            if (BackgroundMeasurementNeeded()) {
+              newState = States::BackgroundMeasuring;
+            } else {
+              newState = States::Waiting;
+            }
+          }
           break;
         case Messages::Enable:
 #ifdef PINETIME_ENABLE_HR_CAL
@@ -427,7 +441,9 @@ void HeartRateTask::HandleSensorData() {
     }
     measurementSucceeded = true;
     valueCurrentlyShown = true;
-    controller.Update(Controllers::HeartRateController::States::Running, bpm);
+    const float exactBpm = ppg.TrackedBpm();
+    const uint16_t bpmTenth = (exactBpm > 0.0f) ? static_cast<uint16_t>(exactBpm * 10.0f + 0.5f) : static_cast<uint16_t>(bpm) * 10U;
+    controller.Update(Controllers::HeartRateController::States::Running, bpm, bpmTenth);
     return;
   }
   // If been measuring for longer than the time limit, set the last measurement time

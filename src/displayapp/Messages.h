@@ -18,6 +18,7 @@ namespace Pinetime {
         TimerDone,
         PomodoroTimerDone,
         CookingTimerDone,
+        BreatheTimerDone,
         BleFirmwareUpdateStarted,
         // Resets the screen timeout timer when awake
         // Does nothing when asleep

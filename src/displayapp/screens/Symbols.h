@@ -53,6 +53,8 @@ namespace Pinetime {
         static constexpr const char* fire = "\xEF\x81\xAD";
         static constexpr const char* crosshairs = "\xEF\x81\x9B";
         static constexpr const char* bricks = "\xEF\x80\x8A";
+        static constexpr const char* spa = "\xEF\x96\xBB";
+        static constexpr const char* handHeart = "\xEF\x92\xBE";
 
         // fontawesome_weathericons.c
         // static constexpr const char* sun = "\xEF\x86\x85";

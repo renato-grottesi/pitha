@@ -394,6 +394,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Notifications.cpp
         displayapp/screens/Twos.cpp
         displayapp/screens/HeartRate.cpp
+        displayapp/screens/Breathe.cpp
         displayapp/screens/FlashLight.cpp
         displayapp/screens/List.cpp
         displayapp/screens/CheckboxList.cpp
@@ -487,6 +488,7 @@ list(APPEND SOURCE_FILES
         components/timer/Timer.cpp
         components/pomodoro/PomodoroController.cpp
         components/cookingtimer/CookingTimerController.cpp
+        components/breathe/BreatheController.cpp
         components/stopwatch/StopWatchController.cpp
         components/alarm/AlarmController.cpp
         components/fs/FS.cpp
@@ -560,6 +562,7 @@ list(APPEND RECOVERY_SOURCE_FILES
         components/timer/Timer.cpp
         components/pomodoro/PomodoroController.cpp
         components/cookingtimer/CookingTimerController.cpp
+        components/breathe/BreatheController.cpp
         components/stopwatch/StopWatchController.cpp
         components/alarm/AlarmController.cpp
         drivers/Cst816s.cpp
@@ -634,6 +637,7 @@ set(INCLUDE_FILES
         displayapp/Apps.h
         displayapp/screens/Notifications.h
         displayapp/screens/HeartRate.h
+        displayapp/screens/Breathe.h
         displayapp/screens/Metronome.h
         displayapp/screens/Motion.h
         displayapp/screens/Timer.h
@@ -681,6 +685,7 @@ set(INCLUDE_FILES
         components/ble/SimpleWeatherService.h
         components/settings/Settings.h
         components/timer/Timer.h
+        components/breathe/BreatheController.h
         components/stopwatch/StopWatchController.h
         components/alarm/AlarmController.h
         drivers/Cst816s.h
@@ -929,6 +934,7 @@ target_compile_options(lvgl PRIVATE
 
 set_source_files_properties(
         displayapp/screens/Breakout.cpp
+        displayapp/screens/Breathe.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
         displayapp/screens/WatchFaceLava.cpp

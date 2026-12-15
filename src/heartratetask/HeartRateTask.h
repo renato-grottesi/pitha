@@ -21,9 +21,9 @@ namespace Pinetime {
     class HeartRateTask {
     public:
 #ifdef PINETIME_ENABLE_HR_CAL
-      enum class Messages : uint8_t { GoToSleep, WakeUp, Enable, Disable, StartCalibration, StopCalibration };
+      enum class Messages : uint8_t { GoToSleep, WakeUp, Enable, Disable, SleepHoldReleased, StartCalibration, StopCalibration };
 #else
-      enum class Messages : uint8_t { GoToSleep, WakeUp, Enable, Disable };
+      enum class Messages : uint8_t { GoToSleep, WakeUp, Enable, Disable, SleepHoldReleased };
 #endif
 
       explicit HeartRateTask(Drivers::Hrs3300& heartRateSensor,
@@ -59,6 +59,7 @@ namespace Pinetime {
       QueueHandle_t messageQueue;
       bool valueCurrentlyShown;
       bool measurementSucceeded;
+      bool screenAsleep = false;
       States state = States::Disabled;
       uint16_t count;
 #ifdef PINETIME_ENABLE_HR_CAL

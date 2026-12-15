@@ -15,6 +15,7 @@
 #include "components/timer/Timer.h"
 #include "components/pomodoro/PomodoroController.h"
 #include "components/cookingtimer/CookingTimerController.h"
+#include "components/breathe/BreatheController.h"
 #include "components/stopwatch/StopWatchController.h"
 #include "components/alarm/AlarmController.h"
 #include "touchhandler/TouchHandler.h"
@@ -110,6 +111,7 @@ namespace Pinetime {
       Pinetime::Controllers::Timer timer;
       Pinetime::Controllers::PomodoroController pomodoroController;
       Pinetime::Controllers::CookingTimerController cookingTimerController;
+      Pinetime::Controllers::BreatheController breatheController;
 
       AppControllers controllers;
       TaskHandle_t taskHandle;

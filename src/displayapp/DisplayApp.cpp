@@ -33,6 +33,7 @@
 #include "displayapp/screens/Calculator.h"
 #include "displayapp/screens/Pomodoro.h"
 #include "displayapp/screens/CookingTimer.h"
+#include "displayapp/screens/Breathe.h"
 
 #include "drivers/Cst816s.h"
 #include "drivers/St7789.h"
@@ -85,6 +86,11 @@ namespace {
     auto* dispApp = static_cast<DisplayApp*>(pvTimerGetTimerID(xTimer));
     dispApp->PushMessage(Display::Messages::CookingTimerDone);
   }
+
+  void BreatheTimerCallback(TimerHandle_t xTimer) {
+    auto* dispApp = static_cast<DisplayApp*>(pvTimerGetTimerID(xTimer));
+    dispApp->PushMessage(Display::Messages::BreatheTimerDone);
+  }
 }
 
 DisplayApp::DisplayApp(Drivers::St7789& lcd,
@@ -125,6 +131,7 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
     timer(this, TimerCallback),
     pomodoroController(this, PomodoroTimerCallback),
     cookingTimerController(this, CookingTimerCallback),
+    breatheController(this, BreatheTimerCallback, heartRateController, dateTimeController, filesystem),
     controllers {batteryController,
                  bleController,
                  dateTimeController,
@@ -141,6 +148,7 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
                  timer,
                  pomodoroController,
                  cookingTimerController,
+                 breatheController,
                  nullptr,
                  this,
                  lvgl,
@@ -181,6 +189,7 @@ void DisplayApp::Init() {
   brightnessController.Init();
   ApplyBrightness();
   lvgl.Init();
+  breatheController.Init();
 }
 
 TickType_t DisplayApp::CalculateSleepTime() {
@@ -365,8 +374,9 @@ void DisplayApp::Refresh() {
         // display activity timer causing the screen to never sleep after timeout
         lvgl.ClearTouchState();
         sleepEntryTick = xTaskGetTickCount();
-        canReturnToClockOnWake = (currentApp != Apps::Clock && currentApp != Apps::FirmwareUpdate &&
-                                  currentApp != Apps::Error && currentApp != Apps::PassKey);
+        canReturnToClockOnWake =
+          (currentApp != Apps::Clock && currentApp != Apps::FirmwareUpdate && currentApp != Apps::Error && currentApp != Apps::PassKey &&
+           !(currentApp == Apps::Breathe && (breatheController.IsRunning() || breatheController.HasSummary())));
         if (msg == Messages::GoToAOD) {
           lcd.LowPowerOn();
           // Record idle entry time
@@ -395,6 +405,7 @@ void DisplayApp::Refresh() {
         } else {
           lcd.Wakeup();
         }
+        breatheController.FlushPendingSave();
         if (canReturnToClockOnWake && (xTaskGetTickCount() - sleepEntryTick) >= pdMS_TO_TICKS(60000)) {
           LoadScreen(Apps::Clock, DisplayApp::FullRefreshDirections::None);
           appStackDirections.Reset();
@@ -463,6 +474,11 @@ void DisplayApp::Refresh() {
             cookingScreen->OnPlateAlert();
           }
         }
+        break;
+      }
+      case Messages::BreatheTimerDone: {
+        const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
+        breatheController.OnTimerDone(motorController, canAccessFlash);
         break;
       }
       case Messages::AlarmTriggered:

@@ -22,6 +22,11 @@ namespace Pinetime {
       // > 0 : Estimated HR in BPM
       int HeartRate();
 
+      // Current sub-BPM tracked heart rate when locked (0.0f when unlocked).
+      float TrackedBpm() const {
+        return locked ? trackedBpm : 0.0f;
+      }
+
       // Call when HRS3300 AGC steps LED current or gain so the DC shift does not inject a filter transient.
       void NotifyGainChanged();
 

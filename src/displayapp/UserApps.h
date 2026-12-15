@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "displayapp/screens/Alarm.h"
 #include "displayapp/screens/Breakout.h"
+#include "displayapp/screens/Breathe.h"
 #include "displayapp/screens/BubbleLevel.h"
 #include "displayapp/screens/Calculator.h"
 #include "displayapp/screens/CookingTimer.h"
@@ -209,7 +210,7 @@ namespace Pinetime {
     template <>
     struct AppTraits<Apps::ExerciseMenu> {
       static constexpr Apps app = Apps::ExerciseMenu;
-      static constexpr const char* icon = Screens::Symbols::dumbbell;
+      static constexpr const char* icon = Screens::Symbols::handHeart;
 
       static Screens::Screen* Create(AppControllers& controllers) {
         std::array<Screens::Tile::Applications, ExerciseAppTypes::Count> apps;
