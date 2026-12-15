@@ -38,6 +38,7 @@
 #include "displayapp/screens/WatchFaceLegend.h"
 #include "displayapp/screens/WatchFaceLights.h"
 #include "displayapp/screens/WatchFacePolygons.h"
+#include "displayapp/screens/WatchFaceLava.h"
 
 namespace Pinetime {
   namespace Applications {

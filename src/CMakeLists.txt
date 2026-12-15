@@ -443,6 +443,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/WatchFaceLegend.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
+        displayapp/screens/WatchFaceLava.cpp
 
         ##
 
@@ -930,6 +931,7 @@ set_source_files_properties(
         displayapp/screens/Breakout.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
+        displayapp/screens/WatchFaceLava.cpp
         libs/lvgl/src/lv_draw/lv_draw_blend.c
         libs/lvgl/src/lv_draw/lv_draw_line.c
         libs/lvgl/src/lv_draw/lv_draw_rect.c
