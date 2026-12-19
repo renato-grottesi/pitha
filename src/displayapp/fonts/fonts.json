@@ -1,4 +1,14 @@
 {
+   "jetbrains_mono_14": {
+      "sources": [
+         {
+            "file": "JetBrainsMono-Regular.ttf",
+            "range": "0x20-0x7e, 0xB0"
+         }
+      ],
+      "bpp": 2,
+      "size": 14
+   },
    "jetbrains_mono_bold_20": {
       "sources": [
          {

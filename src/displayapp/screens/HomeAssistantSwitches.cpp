@@ -82,7 +82,7 @@ void HomeAssistantSwitches::OnEvent(lv_obj_t* obj, lv_event_t event) {
     for (uint8_t i = 0; i < Controllers::HomeAssistantService::NumSwitches; ++i) {
       if (obj == switchBtns[i]) {
         haService.ToggleSwitch(i);
-        motorController.RunForDuration(15);
+        motorController.RunUiHaptic(15);
         lastSeenVersion = haService.GetSwitchesVersion();
         UpdateButtons();
         return;

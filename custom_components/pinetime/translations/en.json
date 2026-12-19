@@ -59,7 +59,9 @@
           "temp_4_name": "Temp Slot 5 Name (max 8 chars)",
           "temp_4_sensor": "Temp Slot 5 Sensor",
           "temp_5_name": "Temp Slot 6 Name (max 8 chars)",
-          "temp_5_sensor": "Temp Slot 6 Sensor"
+          "temp_5_sensor": "Temp Slot 6 Sensor",
+          "weather_entity": "Weather Forecast Entity (optional, auto-detected if empty)",
+          "weather_location_name": "Weather Location Label (max 12 chars, optional)"
         }
       }
     }

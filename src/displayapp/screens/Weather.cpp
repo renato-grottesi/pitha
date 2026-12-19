@@ -1,100 +1,118 @@
 #include "displayapp/screens/Weather.h"
 
+#include <algorithm>
 #include <lvgl/lvgl.h>
 
-#include "components/ble/SimpleWeatherService.h"
-#include "components/datetime/DateTimeController.h"
 #include "components/settings/Settings.h"
-#include "displayapp/DisplayApp.h"
-#include "displayapp/screens/WeatherSymbols.h"
 #include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/WeatherSymbols.h"
 
 using namespace Pinetime::Applications::Screens;
 
+static_assert(sizeof(Weather) <= 512, "Weather screen must stay lean on FreeRTOS heap");
+
 namespace {
-  uint8_t TemperatureStyle(Pinetime::Controllers::SimpleWeatherService::Temperature temp) {
-    if (temp.Celsius() <= 0) { // freezing
-      return LV_TABLE_PART_CELL3;
-    } else if (temp.Celsius() <= 4) { // ice
-      return LV_TABLE_PART_CELL4;
-    } else if (temp.Celsius() >= 27) { // hot
-      return LV_TABLE_PART_CELL6;
+  constexpr lv_color_t kColorRowEven = LV_COLOR_MAKE(0x1C, 0x1E, 0x24);
+  constexpr lv_color_t kColorRowOdd = LV_COLOR_MAKE(0x26, 0x29, 0x32);
+  constexpr lv_color_t kColorAccent = LV_COLOR_MAKE(0xFF, 0xCD, 0x00);
+
+  lv_color_t TempColorC(int16_t tempC) {
+    if (tempC <= 0) {
+      return LV_COLOR_MAKE(0x4C, 0x9A, 0xFF); // Freezing blue (high contrast on dark row)
     }
-    return LV_TABLE_PART_CELL5; // normal
+    if (tempC <= 4) {
+      return LV_COLOR_CYAN; // Near-freezing / ice
+    }
+    if (tempC >= 27) {
+      return Colors::deepOrange; // Hot
+    }
+    if (tempC >= 18) {
+      return Colors::orange; // Warm
+    }
+    return LV_COLOR_WHITE; // Cool / mild
+  }
+
+  int16_t FormatTemp(int16_t tempC, bool imperial) {
+    if (imperial) {
+      return static_cast<int16_t>((tempC * 9 + (tempC >= 0 ? 2 : -2)) / 5 + 32);
+    }
+    return tempC;
   }
 }
 
-Weather::Weather(Controllers::Settings& settingsController, Controllers::SimpleWeatherService& weatherService)
-  : settingsController {settingsController}, weatherService {weatherService} {
+Weather::Weather(Controllers::Settings& settingsController,
+                 Controllers::SimpleWeatherService& weatherService,
+                 Controllers::HomeAssistantService& haService)
+  : settingsController {settingsController}, weatherService {weatherService}, haService {haService} {
 
-  temperature = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(temperature, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_obj_set_style_local_text_font(temperature, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
-  lv_label_set_text(temperature, "---");
-  lv_obj_align(temperature, nullptr, LV_ALIGN_CENTER, 0, -30);
-  lv_obj_set_auto_realign(temperature, true);
+  haService.NotifyScreenOpen(5);
 
-  minTemperature = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(minTemperature, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::bg);
-  lv_label_set_text(minTemperature, "");
-  lv_obj_align(minTemperature, temperature, LV_ALIGN_OUT_LEFT_MID, -10, 0);
-  lv_obj_set_auto_realign(minTemperature, true);
+  // Header bar: [icon] [cur temp]        [location]
+  headerIcon = lv_label_create(lv_scr_act(), nullptr);
+  lv_obj_set_style_local_text_font(headerIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &fontawesome_weathericons);
+  lv_obj_set_style_local_text_color(headerIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, kColorAccent);
+  lv_label_set_text_static(headerIcon, "");
+  lv_obj_set_pos(headerIcon, 6, 2);
 
-  maxTemperature = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(maxTemperature, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::bg);
-  lv_label_set_text(maxTemperature, "");
-  lv_obj_align(maxTemperature, temperature, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
-  lv_obj_set_auto_realign(maxTemperature, true);
+  headerTemp = lv_label_create(lv_scr_act(), nullptr);
+  lv_obj_set_style_local_text_color(headerTemp, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+  lv_label_set_text_static(headerTemp, "--\xC2\xB0" "C");
+  lv_obj_set_pos(headerTemp, 38, 6);
 
-  condition = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(condition, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text(condition, "");
-  lv_obj_align(condition, temperature, LV_ALIGN_OUT_TOP_MID, 0, -10);
-  lv_obj_set_auto_realign(condition, true);
+  headerLocation = lv_label_create(lv_scr_act(), nullptr);
+  lv_obj_set_style_local_text_color(headerLocation, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+  lv_label_set_text_static(headerLocation, "Weather");
+  lv_obj_align(headerLocation, lv_scr_act(), LV_ALIGN_IN_TOP_RIGHT, -6, 6);
+  lv_obj_set_auto_realign(headerLocation, true);
 
-  icon = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(icon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_obj_set_style_local_text_font(icon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &fontawesome_weathericons);
-  lv_label_set_text(icon, "");
-  lv_obj_align(icon, condition, LV_ALIGN_OUT_TOP_MID, 0, 0);
-  lv_obj_set_auto_realign(icon, true);
+  // 6 fixed hourly forecast rows (y=32..217, 31 px each)
+  for (uint8_t i = 0; i < RowsPerPage; ++i) {
+    lv_obj_t* row = lv_obj_create(lv_scr_act(), nullptr);
+    lv_obj_set_pos(row, 4, static_cast<lv_coord_t>(32 + i * 31));
+    lv_obj_set_size(row, 232, 28);
+    lv_obj_set_click(row, false);
+    lv_obj_set_style_local_radius(row, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 6);
+    lv_obj_set_style_local_border_width(row, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+    lv_obj_set_style_local_bg_color(row, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, (i % 2 == 0) ? kColorRowEven : kColorRowOdd);
+    lv_obj_set_style_local_bg_opa(row, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
 
-  forecast = lv_table_create(lv_scr_act(), nullptr);
-  lv_table_set_col_cnt(forecast, Controllers::SimpleWeatherService::MaxNbForecastDays);
-  lv_table_set_row_cnt(forecast, 4);
-  // LV_TABLE_PART_CELL1: Default table style
-  lv_obj_set_style_local_border_color(forecast, LV_TABLE_PART_CELL1, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_text_color(forecast, LV_TABLE_PART_CELL1, LV_STATE_DEFAULT, Colors::lightGray);
-  // LV_TABLE_PART_CELL2: Condition icon
-  lv_obj_set_style_local_border_color(forecast, LV_TABLE_PART_CELL2, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_text_color(forecast, LV_TABLE_PART_CELL2, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_obj_set_style_local_text_font(forecast, LV_TABLE_PART_CELL2, LV_STATE_DEFAULT, &fontawesome_weathericons);
-  // LV_TABLE_PART_CELL3: Freezing
-  lv_obj_set_style_local_border_color(forecast, LV_TABLE_PART_CELL3, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_text_color(forecast, LV_TABLE_PART_CELL3, LV_STATE_DEFAULT, Colors::blue);
-  // LV_TABLE_PART_CELL4: Ice
-  lv_obj_set_style_local_border_color(forecast, LV_TABLE_PART_CELL4, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_text_color(forecast, LV_TABLE_PART_CELL4, LV_STATE_DEFAULT, LV_COLOR_CYAN);
-  // LV_TABLE_PART_CELL5: Normal
-  lv_obj_set_style_local_border_color(forecast, LV_TABLE_PART_CELL5, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_text_color(forecast, LV_TABLE_PART_CELL5, LV_STATE_DEFAULT, Colors::orange);
-  // LV_TABLE_PART_CELL6: Hot
-  lv_obj_set_style_local_border_color(forecast, LV_TABLE_PART_CELL6, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_text_color(forecast, LV_TABLE_PART_CELL6, LV_STATE_DEFAULT, Colors::deepOrange);
+    lv_obj_t* timeLbl = lv_label_create(row, nullptr);
+    lv_obj_set_style_local_text_color(timeLbl, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+    lv_label_set_text_static(timeLbl, "");
+    lv_obj_align(timeLbl, row, LV_ALIGN_IN_LEFT_MID, 8, 0);
 
-  lv_obj_align(forecast, nullptr, LV_ALIGN_IN_BOTTOM_LEFT, 0, 0);
+    lv_obj_t* iconLbl = lv_label_create(row, nullptr);
+    lv_obj_set_style_local_text_font(iconLbl, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &fontawesome_weathericons);
+    lv_obj_set_style_local_text_color(iconLbl, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+    lv_label_set_text_static(iconLbl, "");
+    lv_obj_align(iconLbl, row, LV_ALIGN_CENTER, 24, 0);
 
-  for (int i = 0; i < Controllers::SimpleWeatherService::MaxNbForecastDays; i++) {
-    lv_table_set_col_width(forecast, i, 48);
-    lv_table_set_cell_type(forecast, 1, i, LV_TABLE_PART_CELL2);
-    lv_table_set_cell_align(forecast, 0, i, LV_LABEL_ALIGN_CENTER);
-    lv_table_set_cell_align(forecast, 1, i, LV_LABEL_ALIGN_CENTER);
-    lv_table_set_cell_align(forecast, 2, i, LV_LABEL_ALIGN_CENTER);
-    lv_table_set_cell_align(forecast, 3, i, LV_LABEL_ALIGN_CENTER);
+    lv_obj_t* tempLbl = lv_label_create(row, nullptr);
+    lv_obj_set_style_local_text_color(tempLbl, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+    lv_label_set_text_static(tempLbl, "");
+    lv_obj_align(tempLbl, row, LV_ALIGN_IN_RIGHT_MID, -8, 0);
+    lv_obj_set_auto_realign(tempLbl, true);
+
+    rowContainers[i] = row;
+    rowTimeLabels[i] = timeLbl;
+    rowIconLabels[i] = iconLbl;
+    rowTempLabels[i] = tempLbl;
   }
 
-  taskRefresh = lv_task_create(RefreshTaskCallback, 1000, LV_TASK_PRIO_MID, this);
-  Refresh();
+  emptyLabel = lv_label_create(lv_scr_act(), nullptr);
+  lv_label_set_align(emptyLabel, LV_LABEL_ALIGN_CENTER);
+  lv_obj_set_style_local_text_color(emptyLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+  lv_label_set_text_static(emptyLabel, "No forecast yet\nWaiting for HA");
+  lv_obj_align(emptyLabel, lv_scr_act(), LV_ALIGN_CENTER, 0, 10);
+
+  pageLabel = lv_label_create(lv_scr_act(), nullptr);
+  lv_obj_set_style_local_text_color(pageLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+  lv_label_set_text_static(pageLabel, "");
+  lv_obj_align(pageLabel, lv_scr_act(), LV_ALIGN_IN_BOTTOM_MID, 0, -1);
+  lv_obj_set_auto_realign(pageLabel, true);
+
+  UpdateView(true);
+  taskRefresh = lv_task_create(RefreshTaskCallback, 250, LV_TASK_PRIO_MID, this);
 }
 
 Weather::~Weather() {
@@ -102,82 +120,126 @@ Weather::~Weather() {
   lv_obj_clean(lv_scr_act());
 }
 
+void Weather::ChangePage(int8_t delta) {
+  if (totalPages <= 1) {
+    return;
+  }
+  int next = static_cast<int>(currentPage) + static_cast<int>(delta);
+  if (next < 0) {
+    next = 0;
+  } else if (next >= static_cast<int>(totalPages)) {
+    next = static_cast<int>(totalPages) - 1;
+  }
+  if (static_cast<uint8_t>(next) != currentPage) {
+    currentPage = static_cast<uint8_t>(next);
+    UpdateView(true);
+  }
+}
+
+void Weather::UpdateView(bool force) {
+  const uint32_t ver = weatherService.GetHourlyVersion();
+  if (!force && ver == lastSeenVersion) {
+    return;
+  }
+  lastSeenVersion = ver;
+
+  const bool isImperial = (settingsController.GetWeatherFormat() == Controllers::Settings::WeatherFormat::Imperial);
+  const char unit = isImperial ? 'F' : 'C';
+
+  // Update header from current weather
+  const auto optCur = weatherService.Current();
+  if (optCur) {
+    const int16_t curTemp = isImperial ? optCur->temperature.Fahrenheit() : optCur->temperature.Celsius();
+    lv_label_set_text_static(headerIcon, Symbols::GetSymbol(optCur->iconId, weatherService.IsNight()));
+    lv_label_set_text_fmt(headerTemp, "%d\xC2\xB0%c", static_cast<int>(curTemp), unit);
+    lv_obj_set_style_local_text_color(headerTemp, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, TempColorC(optCur->temperature.Celsius()));
+    if (optCur->location[0] != '\0') {
+      lv_label_set_text_fmt(headerLocation, "%s", optCur->location.data());
+    } else {
+      lv_label_set_text_static(headerLocation, "Weather");
+    }
+  } else {
+    lv_label_set_text_static(headerIcon, "");
+    lv_label_set_text_fmt(headerTemp, "--\xC2\xB0%c", unit);
+    lv_obj_set_style_local_text_color(headerTemp, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+    lv_label_set_text_static(headerLocation, "Weather");
+  }
+
+  const uint8_t count = weatherService.GetHourlyCount();
+  if (count == 0) {
+    totalPages = 1;
+    currentPage = 0;
+    for (uint8_t i = 0; i < RowsPerPage; ++i) {
+      lv_obj_set_hidden(rowContainers[i], true);
+    }
+    lv_obj_set_hidden(emptyLabel, false);
+    lv_label_set_text_static(pageLabel, "");
+    return;
+  }
+
+  totalPages = static_cast<uint8_t>((count + RowsPerPage - 1) / RowsPerPage);
+  if (currentPage >= totalPages) {
+    currentPage = static_cast<uint8_t>(totalPages - 1);
+  }
+
+  lv_obj_set_hidden(emptyLabel, true);
+  const uint8_t baseIdx = static_cast<uint8_t>(currentPage * RowsPerPage);
+
+  for (uint8_t i = 0; i < RowsPerPage; ++i) {
+    const uint8_t idx = static_cast<uint8_t>(baseIdx + i);
+    if (idx >= count) {
+      lv_obj_set_hidden(rowContainers[i], true);
+      continue;
+    }
+
+    const auto& entry = weatherService.GetHourlyEntry(idx);
+    lv_obj_set_hidden(rowContainers[i], false);
+    lv_label_set_text_fmt(rowTimeLabels[i], "%02u %02u:00", static_cast<unsigned>(entry.day), static_cast<unsigned>(entry.hour));
+    lv_label_set_text_static(rowIconLabels[i], Symbols::GetSymbol(entry.iconId, weatherService.IsNightAtHour(entry.hour)));
+    lv_obj_align(rowIconLabels[i], rowContainers[i], LV_ALIGN_CENTER, 24, 0);
+
+    const int16_t dispTemp = FormatTemp(entry.tempC, isImperial);
+    lv_obj_set_style_local_text_color(rowTempLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, TempColorC(entry.tempC));
+    lv_label_set_text_fmt(rowTempLabels[i], "%d\xC2\xB0%c", static_cast<int>(dispTemp), unit);
+  }
+
+  const uint8_t firstHour = static_cast<uint8_t>(baseIdx);
+  const uint8_t lastHour = static_cast<uint8_t>(std::min<uint8_t>(count, baseIdx + RowsPerPage) - 1);
+  lv_label_set_text_fmt(pageLabel,
+                        "< +%u..%uh  %u/%u >",
+                        static_cast<unsigned>(firstHour),
+                        static_cast<unsigned>(lastHour),
+                        static_cast<unsigned>(currentPage + 1),
+                        static_cast<unsigned>(totalPages));
+}
+
+bool Weather::OnTouchEvent(uint16_t x, uint16_t /*y*/) {
+  lastTapX = x;
+  hasTapCoord = true;
+  return false;
+}
+
+bool Weather::OnTouchEvent(TouchEvents event) {
+  if (event == TouchEvents::SwipeLeft) {
+    ChangePage(1);
+    return true;
+  }
+  if (event == TouchEvents::SwipeRight) {
+    ChangePage(-1);
+    return true;
+  }
+  if (event == TouchEvents::Tap && hasTapCoord) {
+    hasTapCoord = false;
+    if (lastTapX >= 120) {
+      ChangePage(1);
+    } else {
+      ChangePage(-1);
+    }
+    return true;
+  }
+  return false;
+}
+
 void Weather::Refresh() {
-  currentWeather = weatherService.Current();
-  if (currentWeather.IsUpdated()) {
-    auto optCurrentWeather = currentWeather.Get();
-    if (optCurrentWeather) {
-      int16_t temp = optCurrentWeather->temperature.Celsius();
-      int16_t minTemp = optCurrentWeather->minTemperature.Celsius();
-      int16_t maxTemp = optCurrentWeather->maxTemperature.Celsius();
-      char tempUnit = 'C';
-      if (settingsController.GetWeatherFormat() == Controllers::Settings::WeatherFormat::Imperial) {
-        temp = optCurrentWeather->temperature.Fahrenheit();
-        minTemp = optCurrentWeather->minTemperature.Fahrenheit();
-        maxTemp = optCurrentWeather->maxTemperature.Fahrenheit();
-        tempUnit = 'F';
-      }
-      lv_obj_set_style_local_text_color(temperature, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, optCurrentWeather->temperature.Color());
-      lv_label_set_text(icon, Symbols::GetSymbol(optCurrentWeather->iconId, weatherService.IsNight()));
-      lv_label_set_text(condition, Symbols::GetCondition(optCurrentWeather->iconId));
-      lv_label_set_text_fmt(temperature, "%d°%c", temp, tempUnit);
-      lv_label_set_text_fmt(minTemperature, "%d°", minTemp);
-      lv_label_set_text_fmt(maxTemperature, "%d°", maxTemp);
-    } else {
-      lv_label_set_text(icon, "");
-      lv_label_set_text(condition, "");
-      lv_label_set_text(temperature, "---");
-      lv_obj_set_style_local_text_color(temperature, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-      lv_label_set_text(minTemperature, "");
-      lv_label_set_text(maxTemperature, "");
-    }
-  }
-
-  currentForecast = weatherService.GetForecast();
-  if (currentForecast.IsUpdated()) {
-    auto optCurrentForecast = currentForecast.Get();
-    if (optCurrentForecast) {
-      std::tm localTime = *std::localtime(reinterpret_cast<const time_t*>(&optCurrentForecast->timestamp));
-
-      for (int i = 0; i < optCurrentForecast->nbDays; i++) {
-        int16_t maxTemp = optCurrentForecast->days[i]->maxTemperature.Celsius();
-        int16_t minTemp = optCurrentForecast->days[i]->minTemperature.Celsius();
-        if (settingsController.GetWeatherFormat() == Controllers::Settings::WeatherFormat::Imperial) {
-          maxTemp = optCurrentForecast->days[i]->maxTemperature.Fahrenheit();
-          minTemp = optCurrentForecast->days[i]->minTemperature.Fahrenheit();
-        }
-        lv_table_set_cell_type(forecast, 2, i, TemperatureStyle(optCurrentForecast->days[i]->maxTemperature));
-        lv_table_set_cell_type(forecast, 3, i, TemperatureStyle(optCurrentForecast->days[i]->minTemperature));
-        uint8_t wday = localTime.tm_wday + i + 1;
-        if (wday > 7) {
-          wday -= 7;
-        }
-        const char* dayOfWeek = Controllers::DateTime::DayOfWeekShortToStringLow(static_cast<Controllers::DateTime::Days>(wday));
-        lv_table_set_cell_value(forecast, 0, i, dayOfWeek);
-        lv_table_set_cell_value(forecast, 1, i, Symbols::GetSymbol(optCurrentForecast->days[i]->iconId, false));
-        // Pad cells based on the largest number of digits on each column
-        char maxPadding[3] = "  ";
-        char minPadding[3] = "  ";
-        int diff = snprintf(nullptr, 0, "%d", maxTemp) - snprintf(nullptr, 0, "%d", minTemp);
-        if (diff <= 0) {
-          maxPadding[-diff] = '\0';
-          minPadding[0] = '\0';
-        } else {
-          maxPadding[0] = '\0';
-          minPadding[diff] = '\0';
-        }
-        lv_table_set_cell_value_fmt(forecast, 2, i, "%s%d", maxPadding, maxTemp);
-        lv_table_set_cell_value_fmt(forecast, 3, i, "%s%d", minPadding, minTemp);
-      }
-    } else {
-      for (int i = 0; i < Controllers::SimpleWeatherService::MaxNbForecastDays; i++) {
-        lv_table_set_cell_value(forecast, 0, i, "");
-        lv_table_set_cell_value(forecast, 1, i, "");
-        lv_table_set_cell_value(forecast, 2, i, "");
-        lv_table_set_cell_value(forecast, 3, i, "");
-        lv_table_set_cell_type(forecast, 2, i, LV_TABLE_PART_CELL1);
-        lv_table_set_cell_type(forecast, 3, i, LV_TABLE_PART_CELL1);
-      }
-    }
-  }
+  UpdateView(false);
 }

@@ -78,6 +78,9 @@ namespace Pinetime {
 
       void StartApp(Apps app, DisplayApp::FullRefreshDirections direction);
 
+      void PlayUiHaptic(uint8_t ms);
+      void PlayUiDoubleHaptic(uint8_t firstMs, uint8_t gapMs, uint8_t secondMs);
+
       void SetFullRefresh(FullRefreshDirections direction);
 
       void Register(Pinetime::System::SystemTask* systemTask);
@@ -149,6 +152,25 @@ namespace Pinetime {
       bool isDimmed = false;
       TickType_t sleepEntryTick = 0;
       bool canReturnToClockOnWake = false;
+
+      bool watchFaceHoldActive = false;
+      bool watchFaceHoldTriggered = false;
+      TickType_t watchFaceHoldStartTick = 0;
+      uint16_t watchFaceHoldStartX = 0;
+      uint16_t watchFaceHoldStartY = 0;
+
+      bool pendingSecondPulse = false;
+      uint8_t secondPulseMs = 0;
+      TickType_t secondPulseTick = 0;
+
+      bool powerStateInit = false;
+      bool wasPowerPresent = false;
+      bool lowBatteryAlerted = false;
+      bool stepStateInit = false;
+      bool stepGoalReachedToday = false;
+      uint8_t lastStepDay = 0;
+      bool bleStateInit = false;
+      bool wasBleConnected = false;
 
       TickType_t CalculateSleepTime();
       TickType_t alwaysOnFrameCount;

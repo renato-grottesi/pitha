@@ -103,6 +103,7 @@ void Tile::OnValueChangedEvent(lv_obj_t* obj, uint32_t buttonId) {
     return;
   }
 
+  app->PlayUiHaptic(12);
   app->StartApp(apps[buttonId], DisplayApp::FullRefreshDirections::Up);
   running = false;
 }

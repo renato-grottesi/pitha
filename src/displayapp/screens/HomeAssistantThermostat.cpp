@@ -153,6 +153,7 @@ bool HomeAssistantThermostat::OnTouchEvent(uint16_t x, uint16_t y) {
       const uint8_t clampedVal = std::clamp<uint8_t>(val, 2, 21);
       if (clampedVal != targetC) {
         targetC = clampedVal;
+        motorController.RunUiHaptic(10);
         UpdateWidgets();
         dirtyPendingSend = true;
         lastChangeTick = xTaskGetTickCount();
@@ -175,7 +176,7 @@ bool HomeAssistantThermostat::OnTouchEvent(TouchEvents event) {
 void HomeAssistantThermostat::Refresh() {
   if (dirtyPendingSend && (xTaskGetTickCount() - lastChangeTick >= pdMS_TO_TICKS(250))) {
     haService.SetThermostatTarget(targetC, true);
-    motorController.RunForDuration(15);
+    motorController.RunUiHaptic(15);
     dirtyPendingSend = false;
   }
 

@@ -24,14 +24,30 @@ void MotorController::RunForDuration(uint8_t motorDuration) {
   }
 }
 
+void MotorController::RunUiHaptic(uint8_t motorDuration) {
+  if (uiHapticsEnabled) {
+    RunForDuration(motorDuration);
+  }
+}
+
+void MotorController::SetUiHapticsEnabled(bool enabled) {
+  uiHapticsEnabled = enabled;
+}
+
+bool MotorController::IsUiHapticsEnabled() const {
+  return uiHapticsEnabled;
+}
+
 void MotorController::StartRinging() {
   RunForDuration(50);
   xTimerStart(longVib, 0);
 }
 
 void MotorController::StopRinging() {
-  xTimerStop(longVib, 0);
-  nrf_gpio_pin_set(PinMap::Motor);
+  if (IsRinging()) {
+    xTimerStop(longVib, 0);
+    nrf_gpio_pin_set(PinMap::Motor);
+  }
 }
 
 bool MotorController::IsRinging() {

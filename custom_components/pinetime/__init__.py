@@ -51,6 +51,8 @@ from .const import (
     LIGHT_NAMES,
     SWITCH_NAMES,
     TEMP_DEFAULT_NAMES,
+    WEATHER_CONDITION_MAP,
+    WEATHER_UPDATE_INTERVAL_SECONDS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -193,6 +195,7 @@ class PineTimeCoordinator:
         self._consecutive_failures: int = 0
         self._next_connect_allowed_at: float = 0.0
         self._last_sent_payloads: dict[str, str | bytes] = {}
+        self._last_weather_sync_monotonic: float = 0.0
 
         self._listeners: list[Callable[[], None]] = []
         self._unsub_bluetooth: Callable[[], None] | None = None
@@ -275,6 +278,14 @@ class PineTimeCoordinator:
                 self.hass, self.address, connectable=True
             ):
                 self._schedule_connect()
+        elif (
+            self.connected
+            and self._client
+            and self._client.is_connected
+            and time.monotonic() - self._last_weather_sync_monotonic
+            >= WEATHER_UPDATE_INTERVAL_SECONDS
+        ):
+            self.hass.async_create_task(self.async_sync_weather_to_watch(force=False))
 
     async def async_stop(self) -> None:
         """Disconnect and clean up callbacks."""
@@ -338,6 +349,8 @@ class PineTimeCoordinator:
             tracked_entities.append(ent)
         if ent := opts.get("thermostat_temp_sensor"):
             tracked_entities.append(ent)
+        if weather_ent := self._resolve_weather_entity():
+            tracked_entities.append(weather_ent)
 
         if tracked_entities:
             self._unsub_state_listeners = async_track_state_change_event(
@@ -964,6 +977,154 @@ class PineTimeCoordinator:
             )
         await self._async_control_linked_climate(self.thermostat_target)
 
+    def _resolve_weather_entity(self) -> str | None:
+        """Return configured weather entity, or auto-select the HA instance's default weather entity."""
+        configured = self.entry.options.get("weather_entity")
+        if configured:
+            return str(configured)
+        if self.hass.states.get("weather.forecast_home") is not None:
+            return "weather.forecast_home"
+        weather_states = self.hass.states.async_all("weather")
+        if weather_states:
+            return weather_states[0].entity_id
+        return None
+
+    def _get_weather_location_name(self) -> str:
+        """Return ASCII-safe location label (up to 12 chars) for House vs Cabin display."""
+        raw = self.entry.options.get("weather_location_name") or self.hass.config.location_name or "Home"
+        replacements = {
+            "æ": "ae", "Æ": "Ae",
+            "ø": "o", "Ø": "O",
+            "å": "a", "Å": "A",
+            "ä": "a", "Ä": "A",
+            "ö": "o", "Ö": "O",
+            "ü": "u", "Ü": "U",
+            "é": "e", "è": "e", "ê": "e",
+        }
+        text = str(raw).strip()
+        for src, dst in replacements.items():
+            text = text.replace(src, dst)
+        text = "".join(ch for ch in text if 32 <= ord(ch) <= 126).strip()
+        return text[:12]
+
+    def _get_sun_minutes(self) -> tuple[int, int]:
+        """Return local (sunrise_min, sunset_min) in 0..1439, or (-1, -1) if unavailable."""
+        sun_state = self.hass.states.get("sun.sun")
+        if sun_state is None:
+            return -1, -1
+        next_rising = sun_state.attributes.get("next_rising")
+        next_setting = sun_state.attributes.get("next_setting")
+        if not next_rising or not next_setting:
+            return -1, -1
+        rising_dt = dt_util.parse_datetime(str(next_rising))
+        setting_dt = dt_util.parse_datetime(str(next_setting))
+        if rising_dt is None or setting_dt is None:
+            return -1, -1
+        rising_local = dt_util.as_local(rising_dt)
+        setting_local = dt_util.as_local(setting_dt)
+        return rising_local.hour * 60 + rising_local.minute, setting_local.hour * 60 + setting_local.minute
+
+    @staticmethod
+    def _to_celsius(value: Any, unit: str | None) -> float | None:
+        """Convert numeric temperature to Celsius."""
+        if value is None:
+            return None
+        try:
+            temp = float(value)
+        except (ValueError, TypeError):
+            return None
+        if unit and "F" in unit.upper():
+            return (temp - 32.0) * 5.0 / 9.0
+        return temp
+
+    async def async_sync_weather_to_watch(self, force: bool = False) -> bool:
+        """Push current weather + 48-hour hourly forecast from Home Assistant to the watch."""
+        if not self._client or not self._client.is_connected:
+            return False
+
+        weather_ent = self._resolve_weather_entity()
+        if not weather_ent:
+            _LOGGER.debug("No weather entity found in Home Assistant; skipping forecast sync")
+            return True
+
+        st = self.hass.states.get(weather_ent)
+        if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return True
+
+        temp_unit = st.attributes.get("temperature_unit")
+        cur_temp_c = self._to_celsius(st.attributes.get("temperature"), temp_unit)
+        cur_icon = WEATHER_CONDITION_MAP.get(st.state, 255)
+        sunrise_min, sunset_min = self._get_sun_minutes()
+        loc_bytes = self._get_weather_location_name().encode("ascii", errors="ignore")[:12]
+
+        # 1. Send current weather header (packet 0x06, <= 20 bytes)
+        cur_temp_x10 = (
+            max(-1280, min(1270, round(cur_temp_c * 10.0)))
+            if cur_temp_c is not None
+            else -32768
+        )
+        cur_payload = (
+            struct.pack("<BhBhh", 0x06, cur_temp_x10, cur_icon, sunrise_min, sunset_min)
+            + loc_bytes
+        )
+        if cur_temp_c is not None:
+            if not await self.async_write_watch_state(
+                cur_payload, slot_key="WX:CUR", force=force
+            ):
+                return False
+
+        # 2. Fetch next 48 hours via weather.get_forecasts (HA 2024+ service)
+        hourly_items: list[dict[str, Any]] = []
+        try:
+            resp = await self.hass.services.async_call(
+                "weather",
+                "get_forecasts",
+                {"entity_id": weather_ent, "type": "hourly"},
+                blocking=True,
+                return_response=True,
+            )
+            if isinstance(resp, dict):
+                ent_data = resp.get(weather_ent)
+                if isinstance(ent_data, dict):
+                    fc = ent_data.get("forecast")
+                    if isinstance(fc, list):
+                        hourly_items = fc[:48]
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not fetch hourly weather forecast from %s: %s", weather_ent, err)
+            self._last_weather_sync_monotonic = time.monotonic()
+            return True
+
+        entries: list[tuple[int, int, int, int]] = []
+        for item in hourly_items:
+            if not isinstance(item, dict):
+                continue
+            dt_raw = item.get("datetime")
+            parsed_dt = dt_util.parse_datetime(str(dt_raw)) if dt_raw else None
+            if parsed_dt is None:
+                continue
+            local_dt = dt_util.as_local(parsed_dt)
+            temp_c = self._to_celsius(item.get("temperature"), temp_unit)
+            if temp_c is None:
+                continue
+            temp_i8 = max(-128, min(127, round(temp_c)))
+            icon = WEATHER_CONDITION_MAP.get(str(item.get("condition", "")), 255)
+            entries.append((local_dt.day, local_dt.hour, temp_i8, icon))
+
+        # Send 4 entries per 20-byte packet (safe for minimum BLE ATT MTU=23)
+        total = len(entries)
+        for offset in range(0, total, 4):
+            chunk = entries[offset : offset + 4]
+            pkt = bytearray(struct.pack("<BBBB", 0x05, offset, len(chunk), total))
+            for day, hour, temp_i8, icon in chunk:
+                pkt.extend(struct.pack("<BBbB", day, hour, temp_i8, icon))
+            if not await self.async_write_watch_state(
+                bytes(pkt), slot_key=f"WX:H:{offset}", force=force
+            ):
+                return False
+
+        self._last_weather_sync_monotonic = time.monotonic()
+        return True
+
     async def async_sync_all_to_watch(
         self, force: bool = True, screen_id: int | None = None
     ) -> None:
@@ -1043,3 +1204,8 @@ class PineTimeCoordinator:
                         force=force,
                     ):
                         return
+
+        # 5. Sync current weather + 48-hour hourly forecast from Home Assistant
+        if screen_id in (None, 0, 5):
+            if not await self.async_sync_weather_to_watch(force=force):
+                return

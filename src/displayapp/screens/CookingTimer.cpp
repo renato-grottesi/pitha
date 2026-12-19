@@ -307,7 +307,7 @@ void CookingTimer::OnButtonEvent(lv_obj_t* obj, lv_event_t event) {
       SilenceAlert();
       const int32_t delta = (obj == btnPlus) ? 60 : -60;
       cookingTimer.AdjustSeconds(selectedPlate, delta);
-      motorController.RunForDuration(10);
+      motorController.RunUiHaptic(10);
       heldBtn = obj;
       holdStartTick = xTaskGetTickCount();
       lastRepeatTick = holdStartTick;

@@ -1,5 +1,6 @@
 #include "components/ble/HomeAssistantService.h"
 #include "components/ble/NimbleController.h"
+#include "components/ble/SimpleWeatherService.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -265,6 +266,8 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
   //    [0x02, switch_idx, state]
   //    [0x03, light_idx, brightness, color_temp]
   //    [0x04, target_c, cur_temp_lo, cur_temp_hi]
+  //    [0x05, offset, count, totalCount, (day, hour, tempC, icon) * count]
+  //    [0x06, curTempX10_lo, curTempX10_hi, icon, sunrise_lo, sunrise_hi, sunset_lo, sunset_hi, location...]
   const uint8_t pktType = data[0];
   if (pktType == 0x01 && len >= 4) {
     bool changed = false;
@@ -335,6 +338,30 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
       ++thermostatVersion;
       ++stateVersion;
     }
+  } else if (pktType == 0x05 && len >= 4 && weatherService != nullptr) {
+    const uint8_t offset = data[1];
+    const uint8_t count = data[2];
+    const uint8_t totalCount = data[3];
+    const uint8_t maxEntriesInPkt = static_cast<uint8_t>((len - 4) / 4);
+    const uint8_t safeCount = std::min<uint8_t>(count, maxEntriesInPkt);
+    SimpleWeatherService::HourlyEntry entries[12];
+    const uint8_t n = std::min<uint8_t>(safeCount, 12);
+    for (uint8_t i = 0; i < n; ++i) {
+      const uint16_t base = static_cast<uint16_t>(4 + i * 4);
+      entries[i].day = data[base];
+      entries[i].hour = data[base + 1];
+      entries[i].tempC = static_cast<int8_t>(data[base + 2]);
+      entries[i].iconId = static_cast<SimpleWeatherService::Icons>(data[base + 3]);
+    }
+    weatherService->SetHourlyForecastChunk(offset, n, totalCount, entries);
+  } else if (pktType == 0x06 && len >= 8 && weatherService != nullptr) {
+    const auto curTempX10 = static_cast<int16_t>(static_cast<uint16_t>(data[1]) | (static_cast<uint16_t>(data[2]) << 8));
+    const auto iconId = static_cast<SimpleWeatherService::Icons>(data[3]);
+    const auto sunriseMin = static_cast<int16_t>(static_cast<uint16_t>(data[4]) | (static_cast<uint16_t>(data[5]) << 8));
+    const auto sunsetMin = static_cast<int16_t>(static_cast<uint16_t>(data[6]) | (static_cast<uint16_t>(data[7]) << 8));
+    const char* loc = (len > 8) ? reinterpret_cast<const char*>(data + 8) : nullptr;
+    const auto locLen = static_cast<uint8_t>((len > 8) ? (len - 8) : 0);
+    weatherService->SetFromHomeAssistant(curTempX10, iconId, sunriseMin, sunsetMin, loc, locLen);
   }
 }
 

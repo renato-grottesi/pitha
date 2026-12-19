@@ -192,6 +192,125 @@ std::optional<SimpleWeatherService::Forecast> SimpleWeatherService::GetForecast(
   return {};
 }
 
+void SimpleWeatherService::SetFromHomeAssistant(int16_t curTempX10,
+                                                Icons iconId,
+                                                int16_t sunriseMin,
+                                                int16_t sunsetMin,
+                                                const char* location,
+                                                uint8_t locationLen) {
+  Location loc {};
+  if (location != nullptr && locationLen > 0) {
+    const size_t copyLen = std::min<size_t>(locationLen, loc.size() - 1);
+    std::memcpy(loc.data(), location, copyLen);
+    loc[copyLen] = '\0';
+  }
+
+  int16_t validSunrise = -1;
+  int16_t validSunset = -1;
+  if (!((sunriseMin == -1 || sunsetMin == -1) || (sunriseMin < -2 || sunriseMin > 1439 || sunsetMin < -2 || sunsetMin > 1439) ||
+        (sunriseMin == -2 && sunsetMin != -2) || (sunriseMin >= sunsetMin && sunriseMin >= 0 && sunsetMin >= 0))) {
+    validSunrise = sunriseMin;
+    validSunset = sunsetMin;
+  }
+
+  const auto nowSec =
+    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(dateTimeController.CurrentDateTime().time_since_epoch()).count());
+  const int16_t curPrecise = static_cast<int16_t>(curTempX10 * 10);
+  int16_t minPrecise = curPrecise;
+  int16_t maxPrecise = curPrecise;
+  if (hourlyCount > 0) {
+    const uint8_t span = std::min<uint8_t>(hourlyCount, 24);
+    for (uint8_t i = 0; i < span; ++i) {
+      const int16_t p = static_cast<int16_t>(hourlyForecast[i].tempC * 100);
+      if (p < minPrecise) {
+        minPrecise = p;
+      }
+      if (p > maxPrecise) {
+        maxPrecise = p;
+      }
+    }
+  }
+
+  currentWeather = CurrentWeather(nowSec,
+                                  Temperature(curPrecise),
+                                  Temperature(minPrecise),
+                                  Temperature(maxPrecise),
+                                  iconId,
+                                  std::move(loc),
+                                  validSunrise,
+                                  validSunset);
+  ++hourlyVersion;
+}
+
+void SimpleWeatherService::SetHourlyForecastChunk(uint8_t offset, uint8_t count, uint8_t totalCount, const HourlyEntry* entries) {
+  if (entries == nullptr) {
+    return;
+  }
+  const uint8_t clampedTotal = std::min<uint8_t>(totalCount, MaxNbHourlyForecast);
+  if (offset == 0) {
+    hourlyForecast.fill(HourlyEntry {});
+    hourlyCount = 0;
+  }
+  if (offset >= clampedTotal) {
+    return;
+  }
+  const uint8_t copyCount = std::min<uint8_t>(count, static_cast<uint8_t>(clampedTotal - offset));
+  for (uint8_t i = 0; i < copyCount; ++i) {
+    hourlyForecast[offset + i] = entries[i];
+  }
+  const uint8_t endIdx = static_cast<uint8_t>(offset + copyCount);
+  if (endIdx > hourlyCount) {
+    hourlyCount = endIdx;
+  }
+  hourlyTimestamp =
+    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(dateTimeController.CurrentDateTime().time_since_epoch()).count());
+
+  // Refresh min/max bounds on currentWeather once the first 24h are populated
+  if (currentWeather && hourlyCount > 0) {
+    const uint8_t span = std::min<uint8_t>(hourlyCount, 24);
+    int16_t minPrecise = currentWeather->temperature.PreciseCelsius();
+    int16_t maxPrecise = minPrecise;
+    for (uint8_t i = 0; i < span; ++i) {
+      const int16_t p = static_cast<int16_t>(hourlyForecast[i].tempC * 100);
+      if (p < minPrecise) {
+        minPrecise = p;
+      }
+      if (p > maxPrecise) {
+        maxPrecise = p;
+      }
+    }
+    currentWeather->minTemperature = Temperature(minPrecise);
+    currentWeather->maxTemperature = Temperature(maxPrecise);
+  }
+  ++hourlyVersion;
+}
+
+uint8_t SimpleWeatherService::GetHourlyCount() const {
+  if (hourlyCount == 0) {
+    return 0;
+  }
+  const auto currentTime = dateTimeController.CurrentDateTime().time_since_epoch();
+  const auto weatherTp = std::chrono::seconds {hourlyTimestamp};
+  if (currentTime - weatherTp < std::chrono::hours {24}) {
+    return hourlyCount;
+  }
+  return 0;
+}
+
+bool SimpleWeatherService::IsNightAtHour(uint8_t hour) const {
+  if (currentWeather && currentWeather->sunrise != -1 && currentWeather->sunset != -1) {
+    if (currentWeather->sunrise == -2) {
+      return true;
+    }
+    const int16_t hourMin = static_cast<int16_t>((hour % 24) * 60 + 30);
+    if (currentWeather->sunset == -2) {
+      return hourMin < currentWeather->sunrise;
+    }
+    return hourMin < currentWeather->sunrise || hourMin >= currentWeather->sunset;
+  }
+  return (hour < 6 || hour >= 22);
+}
+
 bool SimpleWeatherService::IsNight() const {
   if (currentWeather && currentWeather->sunrise != -1 && currentWeather->sunset != -1) {
     auto currentTime = dateTimeController.CurrentDateTime().time_since_epoch();

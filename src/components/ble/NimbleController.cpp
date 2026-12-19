@@ -51,6 +51,7 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
     fsService {systemTask, fs},
     haService {*this},
     serviceDiscovery({&currentTimeClient, &alertNotificationClient}) {
+  haService.SetWeatherService(&weatherService);
 }
 
 void nimble_on_reset(int reason) {

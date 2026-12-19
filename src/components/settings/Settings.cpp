@@ -1,4 +1,5 @@
 #include "components/settings/Settings.h"
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 
@@ -23,15 +24,18 @@ void Settings::SaveSettings() {
 }
 
 void Settings::LoadSettingsFromFile() {
-  SettingsData bufferSettings;
+  SettingsData bufferSettings {};
   lfs_file_t settingsFile;
 
   if (fs.FileOpen(&settingsFile, "/settings.dat", LFS_O_RDONLY) != LFS_ERR_OK) {
     return;
   }
-  fs.FileRead(&settingsFile, reinterpret_cast<uint8_t*>(&bufferSettings), sizeof(settings));
+  const int readBytes = fs.FileRead(&settingsFile, reinterpret_cast<uint8_t*>(&bufferSettings), sizeof(settings));
   fs.FileClose(&settingsFile);
-  if (bufferSettings.version == settingsVersion) {
+  if (bufferSettings.version == settingsVersion && readBytes >= static_cast<int>(offsetof(SettingsData, uiHaptics))) {
+    if (readBytes < static_cast<int>(sizeof(SettingsData))) {
+      bufferSettings.uiHaptics = true;
+    }
     settings = bufferSettings;
   }
 }

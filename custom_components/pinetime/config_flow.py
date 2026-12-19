@@ -113,7 +113,9 @@ class PineTimeOptionsFlow(OptionsFlow):
             for k, v in user_input.items():
                 if v in ("", None):
                     continue
-                if k.endswith("_name") and isinstance(v, str):
+                if k == "weather_location_name" and isinstance(v, str):
+                    cleaned[k] = v.strip()[:12]
+                elif k.endswith("_name") and isinstance(v, str):
                     cleaned[k] = v.strip()[:8]
                 else:
                     cleaned[k] = v
@@ -171,6 +173,16 @@ class PineTimeOptionsFlow(OptionsFlow):
             schema_dict[_opt_entity(sensor_key)] = selector.EntitySelector(
                 selector.EntitySelectorConfig(domain=["sensor", "input_number", "weather"], multiple=False)
             )
+
+        # Weather Forecast source (defaults to HA's weather entity and location_name if omitted)
+        schema_dict[_opt_entity("weather_entity")] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["weather"], multiple=False)
+        )
+        weather_loc = opts.get("weather_location_name", "")
+        if weather_loc:
+            schema_dict[vol.Optional("weather_location_name", default=weather_loc)] = str
+        else:
+            schema_dict[vol.Optional("weather_location_name")] = str
 
         return self.async_show_form(
             step_id="init",

@@ -288,7 +288,7 @@ void HomeAssistantLights::OnEvent(lv_obj_t* obj, lv_event_t event) {
     userEditedInDetail = true;
     UpdateDetailWidgets();
     haService.SetLight(selectedGroup, editBrightness, editColorTemp, true);
-    motorController.RunForDuration(15);
+    motorController.RunUiHaptic(15);
     dirtyPendingSend = false;
     return;
   }

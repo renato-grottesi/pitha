@@ -159,11 +159,13 @@ void Alarm::OnButtonEvent(lv_obj_t* obj, lv_event_t event) {
       } else {
         alarmController.DisableAlarm();
       }
+      motorController.RunUiHaptic(15);
       return;
     }
     if (obj == btnRecur) {
       DisableAlarm();
       ToggleRecurrence();
+      motorController.RunUiHaptic(15);
     }
   }
 }

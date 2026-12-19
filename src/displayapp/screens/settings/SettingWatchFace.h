@@ -43,6 +43,7 @@ namespace Pinetime {
 
         Controllers::Settings& settingsController;
         Pinetime::Controllers::FS& filesystem;
+        DisplayApp* app;
 
         static constexpr const char* title = "Watch face";
         static constexpr const char* symbol = Symbols::home;

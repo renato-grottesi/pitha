@@ -18,4 +18,24 @@ LIGHT_NAMES = ["Kitchen", "Living", "Outside", "Bedroom", "Office", "All"]
 SWITCH_NAMES = ["Heater", "Office", "Fridge", "Alarm", "AtHome", "Extra"]
 TEMP_DEFAULT_NAMES = ["Kitchen", "Living", "Bedroom", "Office", "Outside", "Extra"]
 
+WEATHER_UPDATE_INTERVAL_SECONDS = 1800
+
+# Maps Home Assistant weather condition strings to SimpleWeatherService::Icons
+WEATHER_CONDITION_MAP = {
+    "sunny": 0,            # Sun / ClearSky
+    "clear-night": 0,      # Sun (rendered as moon via sunrise/sunset)
+    "partlycloudy": 1,     # CloudsSun
+    "cloudy": 2,           # Clouds
+    "windy": 3,            # BrokenClouds
+    "windy-variant": 3,    # BrokenClouds
+    "pouring": 4,          # CloudShowerHeavy
+    "rainy": 5,            # CloudSunRain
+    "lightning": 6,        # Thunderstorm
+    "lightning-rainy": 6,  # Thunderstorm
+    "snowy": 7,            # Snow
+    "snowy-rainy": 7,      # Snow
+    "hail": 7,             # Snow
+    "fog": 8,              # Smog / Mist
+}
+
 EVENT_PINETIME_COMMAND = "pinetime_command"

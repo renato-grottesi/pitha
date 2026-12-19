@@ -51,10 +51,12 @@
 #include "displayapp/screens/settings/SettingSteps.h"
 #include "displayapp/screens/settings/SettingSetDateTime.h"
 #include "displayapp/screens/settings/SettingChimes.h"
+#include "displayapp/screens/settings/SettingHaptics.h"
 #include "displayapp/screens/settings/SettingHeartRate.h"
 #include "displayapp/screens/settings/SettingShakeThreshold.h"
 #include "displayapp/screens/settings/SettingBluetooth.h"
 #include "displayapp/screens/settings/SettingOTA.h"
+#include "displayapp/screens/AtAGlance.h"
 
 #include "utility/Math.h"
 
@@ -186,6 +188,7 @@ void DisplayApp::Process(void* instance) {
 void DisplayApp::Init() {
   lcd.Init();
   motorController.Init();
+  motorController.SetUiHapticsEnabled(settingsController.GetUiHapticsEnabled());
   brightnessController.Init();
   ApplyBrightness();
   lvgl.Init();
@@ -299,6 +302,33 @@ void DisplayApp::Refresh() {
       }
       queueTimeout = lv_task_handler();
 
+      if (currentApp == Apps::Clock && touchHandler.IsTouching()) {
+        const TickType_t now = xTaskGetTickCount();
+        const uint16_t tx = touchHandler.GetX();
+        const uint16_t ty = touchHandler.GetY();
+        if (!watchFaceHoldActive) {
+          watchFaceHoldActive = true;
+          watchFaceHoldTriggered = false;
+          watchFaceHoldStartTick = now;
+          watchFaceHoldStartX = tx;
+          watchFaceHoldStartY = ty;
+        } else if (!watchFaceHoldTriggered) {
+          const int32_t dx = static_cast<int32_t>(tx) - static_cast<int32_t>(watchFaceHoldStartX);
+          const int32_t dy = static_cast<int32_t>(ty) - static_cast<int32_t>(watchFaceHoldStartY);
+          if (dx > 24 || dx < -24 || dy > 24 || dy < -24) {
+            watchFaceHoldTriggered = true;
+          } else {
+            lv_disp_trig_activity(nullptr);
+            if (queueTimeout > pdMS_TO_TICKS(50)) {
+              queueTimeout = pdMS_TO_TICKS(50);
+            }
+          }
+        }
+      } else {
+        watchFaceHoldActive = false;
+        watchFaceHoldTriggered = false;
+      }
+
       if (!systemTask->IsSleepDisabled() && IsPastDimTime()) {
         if (!isDimmed) {
           isDimmed = true;
@@ -329,6 +359,17 @@ void DisplayApp::Refresh() {
       break;
   }
 
+  if (pendingSecondPulse) {
+    const TickType_t now = xTaskGetTickCount();
+    const int32_t diff = static_cast<int32_t>(secondPulseTick - now);
+    if (diff <= 0) {
+      pendingSecondPulse = false;
+      motorController.RunUiHaptic(secondPulseMs);
+    } else if (queueTimeout == portMAX_DELAY || static_cast<TickType_t>(diff) < queueTimeout) {
+      queueTimeout = static_cast<TickType_t>(diff);
+    }
+  }
+
   Messages msg;
   if (xQueueReceive(msgQueue, &msg, queueTimeout) == pdTRUE) {
     switch (msg) {
@@ -357,7 +398,7 @@ void DisplayApp::Refresh() {
         if (currentApp == Apps::Launcher || currentApp == Apps::TimeMenu || currentApp == Apps::GamesMenu ||
             currentApp == Apps::ExerciseMenu || currentApp == Apps::UtilitiesMenu || currentApp == Apps::HomeAssistantMenu ||
             currentApp == Apps::Notifications || currentApp == Apps::NotificationsPreview ||
-            currentApp == Apps::QuickSettings || currentApp == Apps::Settings) {
+            currentApp == Apps::QuickSettings || currentApp == Apps::AtAGlance || currentApp == Apps::Settings) {
           LoadScreen(Apps::Clock, DisplayApp::FullRefreshDirections::None);
           appStackDirections.Reset();
           returnAppStack.Reset();
@@ -521,13 +562,20 @@ void DisplayApp::Refresh() {
           if (currentApp == Apps::Clock) {
             switch (gesture) {
               case TouchEvents::SwipeUp:
+                PlayUiHaptic(10);
                 LoadNewScreen(Apps::Launcher, DisplayApp::FullRefreshDirections::Up);
                 break;
               case TouchEvents::SwipeDown:
+                PlayUiHaptic(10);
                 LoadNewScreen(Apps::Notifications, DisplayApp::FullRefreshDirections::Down);
                 break;
               case TouchEvents::SwipeRight:
+                PlayUiHaptic(10);
                 LoadNewScreen(Apps::QuickSettings, DisplayApp::FullRefreshDirections::RightAnim);
+                break;
+              case TouchEvents::SwipeLeft:
+                PlayUiHaptic(10);
+                LoadNewScreen(Apps::AtAGlance, DisplayApp::FullRefreshDirections::LeftAnim);
                 break;
               case TouchEvents::DoubleTap:
                 PushMessageToSystemTask(System::Messages::GoToSleep);
@@ -557,6 +605,8 @@ void DisplayApp::Refresh() {
             LoadNewScreen(Apps::Clock, DisplayApp::FullRefreshDirections::Up);
           } else if (currentApp == Apps::QuickSettings) {
             LoadNewScreen(Apps::Clock, DisplayApp::FullRefreshDirections::LeftAnim);
+          } else if (currentApp == Apps::AtAGlance) {
+            LoadNewScreen(Apps::Clock, DisplayApp::FullRefreshDirections::RightAnim);
           } else {
             LoadNewScreen(Apps::Clock, DisplayApp::FullRefreshDirections::Down);
           }
@@ -588,18 +638,106 @@ void DisplayApp::Refresh() {
   }
 
   if (state == States::Running && touchHandler.IsTouching()) {
-    currentScreen->OnTouchEvent(touchHandler.GetX(), touchHandler.GetY());
+    if (currentApp == Apps::Clock) {
+      if (!watchFaceHoldActive) {
+        watchFaceHoldActive = true;
+        watchFaceHoldTriggered = false;
+        watchFaceHoldStartTick = xTaskGetTickCount();
+        watchFaceHoldStartX = touchHandler.GetX();
+        watchFaceHoldStartY = touchHandler.GetY();
+      } else if (!watchFaceHoldTriggered) {
+        const int32_t dx = static_cast<int32_t>(touchHandler.GetX()) - static_cast<int32_t>(watchFaceHoldStartX);
+        const int32_t dy = static_cast<int32_t>(touchHandler.GetY()) - static_cast<int32_t>(watchFaceHoldStartY);
+        if (dx > 24 || dx < -24 || dy > 24 || dy < -24) {
+          watchFaceHoldTriggered = true;
+        } else if ((xTaskGetTickCount() - watchFaceHoldStartTick) >= pdMS_TO_TICKS(2000)) {
+          watchFaceHoldTriggered = true;
+          watchFaceHoldActive = false;
+          lvgl.CancelTap();
+          motorController.RunUiHaptic(35);
+          nextApp = Apps::SettingWatchFace;
+          nextDirection = DisplayApp::FullRefreshDirections::Up;
+        }
+      }
+    }
+    if (nextApp == Apps::None) {
+      currentScreen->OnTouchEvent(touchHandler.GetX(), touchHandler.GetY());
+    }
+  } else {
+    watchFaceHoldActive = false;
+    watchFaceHoldTriggered = false;
   }
 
   if (nextApp != Apps::None) {
     LoadNewScreen(nextApp, nextDirection);
     nextApp = Apps::None;
   }
+
+  // Watch-wide milestone haptics (muted automatically when UI Haptics setting is Off)
+  const bool powerNow = batteryController.IsPowerPresent();
+  if (!powerStateInit) {
+    powerStateInit = true;
+    wasPowerPresent = powerNow;
+  } else if (powerNow != wasPowerPresent) {
+    if (powerNow) {
+      PlayUiDoubleHaptic(20, 90, 32);
+    }
+    wasPowerPresent = powerNow;
+  }
+
+  const uint8_t batteryPct = batteryController.PercentRemaining();
+  if (powerNow || batteryPct >= 20) {
+    lowBatteryAlerted = false;
+  } else if (batteryPct > 0 && batteryPct < 15 && !lowBatteryAlerted) {
+    lowBatteryAlerted = true;
+    motorController.RunUiHaptic(40);
+  }
+
+  const uint8_t today = dateTimeController.Day();
+  const uint32_t steps = motionController.NbSteps();
+  const uint32_t goal = settingsController.GetStepsGoal();
+  if (!stepStateInit) {
+    stepStateInit = true;
+    lastStepDay = today;
+    stepGoalReachedToday = (goal > 0 && steps >= goal);
+  } else {
+    if (today != lastStepDay || (goal > 0 && steps < goal)) {
+      lastStepDay = today;
+      stepGoalReachedToday = false;
+    }
+    if (goal > 0 && steps >= goal && !stepGoalReachedToday) {
+      stepGoalReachedToday = true;
+      PlayUiDoubleHaptic(22, 100, 36);
+    }
+  }
+
+  const bool bleNow = bleController.IsConnected();
+  if (!bleStateInit) {
+    bleStateInit = true;
+    wasBleConnected = bleNow;
+  } else if (bleNow != wasBleConnected) {
+    wasBleConnected = bleNow;
+    motorController.RunUiHaptic(14);
+  }
 }
 
 void DisplayApp::StartApp(Apps app, DisplayApp::FullRefreshDirections direction) {
   nextApp = app;
   nextDirection = direction;
+}
+
+void DisplayApp::PlayUiHaptic(uint8_t ms) {
+  motorController.RunUiHaptic(ms);
+}
+
+void DisplayApp::PlayUiDoubleHaptic(uint8_t firstMs, uint8_t gapMs, uint8_t secondMs) {
+  if (!motorController.IsUiHapticsEnabled()) {
+    return;
+  }
+  motorController.RunUiHaptic(firstMs);
+  pendingSecondPulse = true;
+  secondPulseMs = secondMs;
+  secondPulseTick = xTaskGetTickCount() + pdMS_TO_TICKS(gapMs);
 }
 
 void DisplayApp::LoadNewScreen(Apps app, DisplayApp::FullRefreshDirections direction) {
@@ -723,6 +861,22 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
       break;
     case Apps::SettingChimes:
       currentScreen = std::make_unique<Screens::SettingChimes>(settingsController);
+      break;
+    case Apps::SettingHaptics:
+      currentScreen = std::make_unique<Screens::SettingHaptics>(settingsController, motorController);
+      break;
+    case Apps::AtAGlance:
+      currentScreen = std::make_unique<Screens::AtAGlance>(this,
+                                                           dateTimeController,
+                                                           batteryController,
+                                                           bleController,
+                                                           alarmController,
+                                                           settingsController,
+                                                           heartRateController,
+                                                           motionController,
+                                                           controllers.weatherController,
+                                                           controllers.haService,
+                                                           breatheController);
       break;
     case Apps::SettingShakeThreshold:
       currentScreen = std::make_unique<Screens::SettingShakeThreshold>(settingsController, motionController, *systemTask);

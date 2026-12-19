@@ -50,6 +50,7 @@ namespace Pinetime {
           {Symbols::shieldAlt, "Over-the-air", Apps::SettingOTA},
           {Symbols::bluetooth, "Bluetooth", Apps::SettingBluetooth},
           {Symbols::list, "About", Apps::SysInfo},
+          {Symbols::bell, "Haptics", Apps::SettingHaptics},
         }};
         ScreenList<nScreens> screens;
       };

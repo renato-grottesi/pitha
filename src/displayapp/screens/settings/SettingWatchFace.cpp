@@ -57,6 +57,7 @@ SettingWatchFace::SettingWatchFace(Pinetime::Applications::DisplayApp* app,
   : watchfaceItems {std::move(watchfaceItems)},
     settingsController {settingsController},
     filesystem {filesystem},
+    app {app},
     screens {app,
              static_cast<uint8_t>(IndexOf(this->watchfaceItems, settingsController.GetWatchFace()) / settingsPerScreen),
              CreateScreenList(),
@@ -89,8 +90,12 @@ std::unique_ptr<Screen> SettingWatchFace::CreateScreen(unsigned int screenNum) c
     symbol,
     static_cast<uint32_t>(IndexOf(watchfaceItems, settingsController.GetWatchFace())),
     [this, &settings = settingsController](uint32_t index) {
-      settings.SetWatchFace(IndexToWatchFace(watchfaceItems, index));
-      settings.SaveSettings();
+      const auto selected = IndexToWatchFace(watchfaceItems, index);
+      if (selected != settings.GetWatchFace()) {
+        settings.SetWatchFace(selected);
+        settings.SaveSettings();
+        app->PlayUiHaptic(22);
+      }
     },
     watchfacesOnThisScreen);
 }

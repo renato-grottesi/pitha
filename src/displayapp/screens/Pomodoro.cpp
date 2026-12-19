@@ -156,6 +156,7 @@ void Pomodoro::OnButtonEvent(lv_obj_t* obj, lv_event_t event) {
 
   if (obj == btnStop) {
     pomodoro.Stop();
+    motorController.RunUiHaptic(15);
     displayedPhase = pomodoro.GetPhase();
     UpdateLayout();
     return;
@@ -165,6 +166,7 @@ void Pomodoro::OnButtonEvent(lv_obj_t* obj, lv_event_t event) {
     if (obj == btnPresets[i]) {
       pomodoro.StartSession(std::chrono::minutes(presets[i].workMinutes),
                             std::chrono::minutes(presets[i].relaxMinutes));
+      motorController.RunUiHaptic(15);
       displayedPhase = pomodoro.GetPhase();
       UpdateLayout();
       UpdateTimeDisplay(true);

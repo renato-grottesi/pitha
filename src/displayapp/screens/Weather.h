@@ -1,13 +1,14 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <lvgl/lvgl.h>
 #include "displayapp/screens/Screen.h"
 #include "components/ble/SimpleWeatherService.h"
+#include "components/ble/HomeAssistantService.h"
 #include "displayapp/apps/Apps.h"
 #include "displayapp/Controllers.h"
 #include "Symbols.h"
-#include "utility/DirtyValue.h"
 
 namespace Pinetime {
 
@@ -20,26 +21,43 @@ namespace Pinetime {
 
       class Weather : public Screen {
       public:
-        Weather(Controllers::Settings& settingsController, Controllers::SimpleWeatherService& weatherService);
+        Weather(Controllers::Settings& settingsController,
+                Controllers::SimpleWeatherService& weatherService,
+                Controllers::HomeAssistantService& haService);
         ~Weather() override;
 
         void Refresh() override;
+        bool OnTouchEvent(TouchEvents event) override;
+        bool OnTouchEvent(uint16_t x, uint16_t y) override;
 
       private:
+        static constexpr uint8_t RowsPerPage = 6;
+
+        void UpdateView(bool force);
+        void ChangePage(int8_t delta);
+
         Controllers::Settings& settingsController;
         Controllers::SimpleWeatherService& weatherService;
+        Controllers::HomeAssistantService& haService;
 
-        Utility::DirtyValue<std::optional<Controllers::SimpleWeatherService::CurrentWeather>> currentWeather {};
-        Utility::DirtyValue<std::optional<Controllers::SimpleWeatherService::Forecast>> currentForecast {};
+        uint32_t lastSeenVersion = 0;
+        uint8_t currentPage = 0;
+        uint8_t totalPages = 1;
+        uint16_t lastTapX = 120;
+        bool hasTapCoord = false;
 
-        lv_obj_t* icon;
-        lv_obj_t* condition;
-        lv_obj_t* temperature;
-        lv_obj_t* minTemperature;
-        lv_obj_t* maxTemperature;
-        lv_obj_t* forecast;
+        lv_obj_t* headerIcon = nullptr;
+        lv_obj_t* headerTemp = nullptr;
+        lv_obj_t* headerLocation = nullptr;
+        lv_obj_t* emptyLabel = nullptr;
+        lv_obj_t* pageLabel = nullptr;
 
-        lv_task_t* taskRefresh;
+        std::array<lv_obj_t*, RowsPerPage> rowContainers {};
+        std::array<lv_obj_t*, RowsPerPage> rowTimeLabels {};
+        std::array<lv_obj_t*, RowsPerPage> rowIconLabels {};
+        std::array<lv_obj_t*, RowsPerPage> rowTempLabels {};
+
+        lv_task_t* taskRefresh = nullptr;
       };
     }
 
@@ -49,12 +67,12 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::cloudSunRain;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        return new Screens::Weather(controllers.settingsController, *controllers.weatherController);
-      };
+        return new Screens::Weather(controllers.settingsController, *controllers.weatherController, *controllers.haService);
+      }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
         return true;
-      };
+      }
     };
   }
 }

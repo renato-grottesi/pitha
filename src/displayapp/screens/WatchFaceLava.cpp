@@ -4,18 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <lvgl/lvgl.h>
-#include "displayapp/screens/BleIcon.h"
-#include "displayapp/screens/NotificationIcon.h"
-#include "displayapp/screens/Symbols.h"
-#include "displayapp/screens/WeatherSymbols.h"
-#include "components/battery/BatteryController.h"
-#include "components/ble/BleController.h"
-#include "components/ble/NotificationManager.h"
-#include "components/heartrate/HeartRateController.h"
-#include "components/motion/MotionController.h"
-#include "components/pomodoro/PomodoroController.h"
 #include "components/settings/Settings.h"
 
 using namespace Pinetime::Applications::Screens;
@@ -25,11 +14,6 @@ static_assert(sizeof(WatchFaceLava) <= 1800, "WatchFaceLava must stay lean on Fr
 namespace {
   constexpr lv_color_t colorBg = LV_COLOR_MAKE(0x05, 0x05, 0x08);
   constexpr lv_color_t colorWhite = LV_COLOR_MAKE(0xF8, 0xF8, 0xFA);
-  constexpr lv_color_t colorRed = LV_COLOR_MAKE(0xE3, 0x1B, 0x23);
-  constexpr lv_color_t colorGreen = LV_COLOR_MAKE(0x00, 0xA8, 0x48);
-  constexpr lv_color_t colorYellow = LV_COLOR_MAKE(0xFF, 0xCD, 0x00);
-  constexpr lv_color_t colorBlue = LV_COLOR_MAKE(0x1E, 0x64, 0xFF);
-  constexpr lv_color_t colorMuted = LV_COLOR_MAKE(0xB8, 0xB8, 0xB2);
 
   struct RgbF {
     float r, g, b;
@@ -224,29 +208,19 @@ namespace {
 }
 
 WatchFaceLava::WatchFaceLava(Controllers::DateTime& dateTimeController,
-                             const Controllers::Battery& batteryController,
-                             const Controllers::Ble& bleController,
-                             const Controllers::AlarmController& alarmController,
-                             Controllers::Timer& timerController,
-                             Controllers::StopWatchController& stopWatchController,
-                             Controllers::PomodoroController& pomodoroController,
-                             Controllers::NotificationManager& notificationManager,
+                             const Controllers::Battery& /*batteryController*/,
+                             const Controllers::Ble& /*bleController*/,
+                             const Controllers::AlarmController& /*alarmController*/,
+                             Controllers::Timer& /*timerController*/,
+                             Controllers::StopWatchController& /*stopWatchController*/,
+                             Controllers::PomodoroController& /*pomodoroController*/,
+                             Controllers::NotificationManager& /*notificationManager*/,
                              Controllers::Settings& settingsController,
-                             Controllers::HeartRateController& heartRateController,
-                             Controllers::MotionController& motionController,
-                             Controllers::SimpleWeatherService& weatherService)
+                             Controllers::HeartRateController& /*heartRateController*/,
+                             Controllers::MotionController& /*motionController*/,
+                             Controllers::SimpleWeatherService& /*weatherService*/)
   : dateTimeController {dateTimeController},
-    batteryController {batteryController},
-    bleController {bleController},
-    alarmController {alarmController},
-    timerController {timerController},
-    stopWatchController {stopWatchController},
-    pomodoroController {pomodoroController},
-    notificationManager {notificationManager},
-    settingsController {settingsController},
-    heartRateController {heartRateController},
-    motionController {motionController},
-    weatherService {weatherService} {
+    settingsController {settingsController} {
 
   bgObject = lv_obj_create(lv_scr_act(), nullptr);
   lv_obj_set_size(bgObject, 240, 240);
@@ -254,88 +228,6 @@ WatchFaceLava::WatchFaceLava(Controllers::DateTime& dateTimeController,
   lv_obj_set_click(bgObject, false);
   bgObject->user_data = this;
   lv_obj_set_design_cb(bgObject, LavaDesignCallback);
-
-  // ---- Tap-to-Reveal Top Overlay Panel ----
-  topPanel = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_size(topPanel, 224, 54);
-  lv_obj_align(topPanel, nullptr, LV_ALIGN_IN_TOP_MID, 0, 6);
-  lv_obj_set_click(topPanel, false);
-  lv_obj_set_style_local_bg_color(topPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_bg_opa(topPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_80);
-  lv_obj_set_style_local_radius(topPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 8);
-  lv_obj_set_style_local_border_width(topPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
-
-  notificationIcon = lv_label_create(topPanel, nullptr);
-  lv_obj_set_style_local_text_color(notificationIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorYellow);
-  lv_label_set_text_static(notificationIcon, "");
-  lv_obj_align(notificationIcon, topPanel, LV_ALIGN_IN_TOP_LEFT, 8, 5);
-
-  servicesIcons = lv_label_create(topPanel, nullptr);
-  lv_obj_set_style_local_text_color(servicesIcons, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorMuted);
-  lv_label_set_text_static(servicesIcons, "");
-  lv_obj_align(servicesIcons, topPanel, LV_ALIGN_IN_TOP_LEFT, 28, 5);
-
-  batteryValue = lv_label_create(topPanel, nullptr);
-  lv_obj_set_style_local_text_color(batteryValue, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorWhite);
-  lv_label_set_text_static(batteryValue, "--%");
-  lv_obj_align(batteryValue, topPanel, LV_ALIGN_IN_TOP_RIGHT, -8, 5);
-  lv_obj_set_auto_realign(batteryValue, true);
-
-  bleIcon = lv_label_create(topPanel, nullptr);
-  lv_obj_set_style_local_text_color(bleIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorBlue);
-  lv_label_set_text_static(bleIcon, "");
-  lv_obj_align(bleIcon, batteryValue, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-  lv_obj_set_auto_realign(bleIcon, true);
-
-  labelDateWeek = lv_label_create(topPanel, nullptr);
-  lv_obj_set_style_local_text_color(labelDateWeek, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorYellow);
-  lv_label_set_text_static(labelDateWeek, "");
-  lv_obj_align(labelDateWeek, topPanel, LV_ALIGN_IN_BOTTOM_MID, 0, -4);
-  lv_obj_set_auto_realign(labelDateWeek, true);
-
-  // ---- Tap-to-Reveal Bottom Overlay Panel ----
-  bottomPanel = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_size(bottomPanel, 224, 36);
-  lv_obj_align(bottomPanel, nullptr, LV_ALIGN_IN_BOTTOM_MID, 0, -6);
-  lv_obj_set_click(bottomPanel, false);
-  lv_obj_set_style_local_bg_color(bottomPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_bg_opa(bottomPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_80);
-  lv_obj_set_style_local_radius(bottomPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 8);
-  lv_obj_set_style_local_border_width(bottomPanel, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
-
-  stepIcon = lv_label_create(bottomPanel, nullptr);
-  lv_obj_set_style_local_text_color(stepIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorGreen);
-  lv_label_set_text_static(stepIcon, Symbols::shoe);
-  lv_obj_align(stepIcon, bottomPanel, LV_ALIGN_IN_LEFT_MID, 8, 0);
-
-  stepValue = lv_label_create(bottomPanel, nullptr);
-  lv_obj_set_style_local_text_color(stepValue, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorWhite);
-  lv_label_set_text_static(stepValue, "0");
-  lv_obj_align(stepValue, stepIcon, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
-
-  heartbeatIcon = lv_label_create(bottomPanel, nullptr);
-  lv_obj_set_style_local_text_color(heartbeatIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorRed);
-  lv_label_set_text_static(heartbeatIcon, Symbols::heartBeat);
-  lv_obj_align(heartbeatIcon, bottomPanel, LV_ALIGN_CENTER, -12, 0);
-
-  heartbeatValue = lv_label_create(bottomPanel, nullptr);
-  lv_obj_set_style_local_text_color(heartbeatValue, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorWhite);
-  lv_label_set_text_static(heartbeatValue, "--");
-  lv_obj_align(heartbeatValue, heartbeatIcon, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
-
-  weatherValue = lv_label_create(bottomPanel, nullptr);
-  lv_obj_set_style_local_text_color(weatherValue, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorWhite);
-  lv_label_set_text_static(weatherValue, "--");
-  lv_obj_align(weatherValue, bottomPanel, LV_ALIGN_IN_RIGHT_MID, -8, 0);
-  lv_obj_set_auto_realign(weatherValue, true);
-
-  weatherIcon = lv_label_create(bottomPanel, nullptr);
-  lv_obj_set_style_local_text_color(weatherIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, colorYellow);
-  lv_label_set_text_static(weatherIcon, "");
-  lv_obj_align(weatherIcon, weatherValue, LV_ALIGN_OUT_LEFT_MID, -4, 0);
-  lv_obj_set_auto_realign(weatherIcon, true);
-
-  SetInfoOverlayVisible(false);
 
   lastStepTick = xTaskGetTickCount();
   rngState ^= static_cast<uint32_t>(lastStepTick) * 2654435761u;
@@ -370,29 +262,8 @@ float WatchFaceLava::RandRange(float lo, float hi) {
   return lo + (hi - lo) * u;
 }
 
-bool WatchFaceLava::OnTouchEvent(TouchEvents event) {
-  if (event == TouchEvents::Tap) {
-    const TickType_t now = xTaskGetTickCount();
-    if (now - lastTapTick < pdMS_TO_TICKS(350)) {
-      return true;
-    }
-    lastTapTick = now;
-    infoVisible = !infoVisible;
-    if (infoVisible) {
-      RefreshInfoOverlay(true);
-    }
-    SetInfoOverlayVisible(infoVisible);
-    return true;
-  }
-  return false;
-}
-
 void WatchFaceLava::OnDisplaySleep() {
   isSleeping = true;
-  if (infoVisible) {
-    infoVisible = false;
-    SetInfoOverlayVisible(false);
-  }
 }
 
 void WatchFaceLava::OnDisplayWake() {
@@ -400,11 +271,6 @@ void WatchFaceLava::OnDisplayWake() {
   lastStepTick = xTaskGetTickCount();
   UpdateTimeDigits(false);
   needFullInvalidate = true;
-}
-
-void WatchFaceLava::SetInfoOverlayVisible(bool visible) {
-  lv_obj_set_hidden(topPanel, !visible);
-  lv_obj_set_hidden(bottomPanel, !visible);
 }
 
 void WatchFaceLava::PrepareDigit(int qIdx, uint8_t dFrom, uint8_t dTo, float morphT) {
@@ -904,114 +770,6 @@ void WatchFaceLava::UpdateTimeDigits(bool animate) {
   }
 }
 
-void WatchFaceLava::RefreshInfoOverlay(bool forceUpdate) {
-  notificationState = notificationManager.AreNewNotificationsAvailable();
-  if (notificationState.IsUpdated() || forceUpdate) {
-    lv_label_set_text_static(notificationIcon, NotificationIcon::GetIcon(notificationState.Get()));
-  }
-
-  alarmEnabled = alarmController.IsEnabled();
-  timerRunning = timerController.IsRunning();
-  stopWatchRunning = stopWatchController.IsRunning();
-  pomodoroRunning = pomodoroController.IsRunning();
-  if (alarmEnabled.IsUpdated() || timerRunning.IsUpdated() || stopWatchRunning.IsUpdated() || pomodoroRunning.IsUpdated() || forceUpdate) {
-    static char servicesBuf[24];
-    servicesBuf[0] = '\0';
-    auto appendSym = [](char* dst, size_t maxLen, const char* sym) {
-      size_t len = strlen(dst);
-      if (len > 0 && len + 1 < maxLen) {
-        dst[len++] = ' ';
-        dst[len] = '\0';
-      }
-      size_t symLen = strlen(sym);
-      if (len + symLen < maxLen) {
-        memcpy(dst + len, sym, symLen + 1);
-      }
-    };
-    if (alarmEnabled.Get()) {
-      appendSym(servicesBuf, sizeof(servicesBuf), Symbols::clock);
-    }
-    if (timerRunning.Get() || pomodoroRunning.Get()) {
-      appendSym(servicesBuf, sizeof(servicesBuf), Symbols::hourGlass);
-    }
-    if (stopWatchRunning.Get()) {
-      appendSym(servicesBuf, sizeof(servicesBuf), Symbols::stopWatch);
-    }
-    lv_label_set_text_static(servicesIcons, servicesBuf);
-  }
-
-  bleState = bleController.IsConnected();
-  if (bleState.IsUpdated() || forceUpdate) {
-    lv_label_set_text_static(bleIcon, BleIcon::GetIcon(bleState.Get()));
-    lv_obj_align(bleIcon, batteryValue, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-  }
-
-  batteryPercentRemaining = batteryController.PercentRemaining();
-  powerPresent = batteryController.IsPowerPresent();
-  if (batteryPercentRemaining.IsUpdated() || powerPresent.IsUpdated() || forceUpdate) {
-    const uint8_t remaining = batteryPercentRemaining.Get();
-    lv_label_set_text_fmt(batteryValue, "%u%%", remaining);
-    lv_obj_set_style_local_text_color(batteryValue,
-                                      LV_LABEL_PART_MAIN,
-                                      LV_STATE_DEFAULT,
-                                      powerPresent.Get() ? colorGreen : (remaining <= 20 ? colorRed : colorWhite));
-    lv_obj_align(bleIcon, batteryValue, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-  }
-
-  currentDate = std::chrono::time_point_cast<std::chrono::days>(currentDateTime.Get());
-  if (currentDate.IsUpdated() || forceUpdate) {
-    time_t ttTime =
-      std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(currentDateTime.Get()));
-    tm* tmTime = std::localtime(&ttTime);
-    char wkBuf[8] = "01";
-    if (tmTime != nullptr) {
-      const char* fmt = (settingsController.GetClockType() == Controllers::Settings::ClockType::H24) ? "%V" : "%U";
-      strftime(wkBuf, sizeof(wkBuf), fmt, tmTime);
-    }
-    const int weekNumber = std::atoi(wkBuf);
-    lv_label_set_text_fmt(labelDateWeek,
-                          "%s %02d %s WK%02d",
-                          dateTimeController.DayOfWeekShortToString(),
-                          dateTimeController.Day(),
-                          dateTimeController.MonthShortToString(),
-                          weekNumber);
-  }
-
-  stepCount = motionController.NbSteps();
-  if (stepCount.IsUpdated() || forceUpdate) {
-    lv_label_set_text_fmt(stepValue, "%lu", stepCount.Get());
-  }
-
-  heartbeat = heartRateController.HeartRate();
-  heartbeatRunning = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
-  if (heartbeat.IsUpdated() || heartbeatRunning.IsUpdated() || forceUpdate) {
-    if (heartbeatRunning.Get()) {
-      lv_label_set_text_fmt(heartbeatValue, "%d", heartbeat.Get());
-    } else {
-      lv_label_set_text_static(heartbeatValue, "--");
-    }
-  }
-
-  currentWeather = weatherService.Current();
-  if (currentWeather.IsUpdated() || forceUpdate) {
-    auto optCurrentWeather = currentWeather.Get();
-    if (optCurrentWeather) {
-      const bool isImperial = (settingsController.GetWeatherFormat() == Controllers::Settings::WeatherFormat::Imperial);
-      const int16_t temp = isImperial ? optCurrentWeather->temperature.Fahrenheit() : optCurrentWeather->temperature.Celsius();
-      if (temp > -100) {
-        lv_label_set_text_fmt(weatherValue, "%d\xC2\xB0", temp);
-      } else {
-        lv_label_set_text_static(weatherValue, "--");
-      }
-      lv_label_set_text_static(weatherIcon, Symbols::GetSymbol(optCurrentWeather->iconId, weatherService.IsNight()));
-      lv_obj_align(weatherIcon, weatherValue, LV_ALIGN_OUT_LEFT_MID, -4, 0);
-    } else {
-      lv_label_set_text_static(weatherValue, "--");
-      lv_label_set_text_static(weatherIcon, "");
-    }
-  }
-}
-
 void WatchFaceLava::Refresh() {
   UpdateTimeDigits(!isSleeping);
 
@@ -1026,9 +784,5 @@ void WatchFaceLava::Refresh() {
     if (dtSec > 0.0f || needFullInvalidate) {
       StepAnimation(dtSec);
     }
-  }
-
-  if (infoVisible) {
-    RefreshInfoOverlay(false);
   }
 }

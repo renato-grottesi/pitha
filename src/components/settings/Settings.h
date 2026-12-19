@@ -351,6 +351,17 @@ namespace Pinetime {
         settings.heartRateBackgroundPeriod = newIntervalInSeconds.value();
       }
 
+      void SetUiHapticsEnabled(bool enabled) {
+        if (enabled != settings.uiHaptics) {
+          settingsChanged = true;
+        }
+        settings.uiHaptics = enabled;
+      }
+
+      bool GetUiHapticsEnabled() const {
+        return settings.uiHaptics;
+      }
+
     private:
       Pinetime::Controllers::FS& fs;
 
@@ -383,6 +394,7 @@ namespace Pinetime {
 
         bool dfuAndFsEnabledOnBoot = false;
         uint16_t heartRateBackgroundPeriod = std::numeric_limits<uint16_t>::max(); // Disabled by default
+        bool uiHaptics = true;
       };
 
       SettingsData settings;

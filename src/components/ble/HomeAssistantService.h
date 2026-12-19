@@ -12,6 +12,7 @@
 namespace Pinetime {
   namespace Controllers {
     class NimbleController;
+    class SimpleWeatherService;
 
     class HomeAssistantService {
     public:
@@ -48,6 +49,9 @@ namespace Pinetime {
       explicit HomeAssistantService(NimbleController& nimble);
 
       void Init();
+      void SetWeatherService(SimpleWeatherService* weatherService) {
+        this->weatherService = weatherService;
+      }
       int OnAccess(struct ble_gatt_access_ctxt* ctxt);
       void OnSubscribe(uint16_t attrHandle, bool subscribed);
 
@@ -109,6 +113,7 @@ namespace Pinetime {
       void ParseWritePayload(const uint8_t* data, uint16_t len);
 
       NimbleController& nimble;
+      SimpleWeatherService* weatherService = nullptr;
 
       struct ble_gatt_chr_def characteristicDefinition[3];
       struct ble_gatt_svc_def serviceDefinition[2];

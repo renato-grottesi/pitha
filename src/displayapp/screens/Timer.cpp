@@ -139,6 +139,7 @@ void Timer::Refresh() {
     maskPosition += 15;
     if (maskPosition > 240) {
       MaskReset();
+      motorController.RunUiHaptic(15);
       Reset();
     } else {
       UpdateMask();
@@ -182,14 +183,17 @@ void Timer::ToggleRunning() {
   auto timerStatus = timer.GetTimerState();
   if (timerStatus && timerStatus->expired) {
     motorController.StopRinging();
+    motorController.RunUiHaptic(15);
     Reset();
   } else if (timer.IsRunning()) {
     DisplayTime();
     timer.StopTimer();
+    motorController.RunUiHaptic(15);
     SetTimerStopped();
   } else if (secondCounter.GetValue() + minuteCounter.GetValue() > 0) {
     auto timerDuration = std::chrono::minutes(minuteCounter.GetValue()) + std::chrono::seconds(secondCounter.GetValue());
     timer.StartTimer(timerDuration);
+    motorController.RunUiHaptic(15);
     Refresh();
     SetTimerRunning();
   }

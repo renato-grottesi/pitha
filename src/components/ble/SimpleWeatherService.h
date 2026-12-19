@@ -50,6 +50,7 @@ namespace Pinetime {
       int OnCommand(struct ble_gatt_access_ctxt* ctxt);
 
       static constexpr uint8_t MaxNbForecastDays = 5;
+      static constexpr uint8_t MaxNbHourlyForecast = 48;
 
       enum class Icons : uint8_t {
         Sun = 0,       // ClearSky
@@ -63,6 +64,14 @@ namespace Pinetime {
         Smog = 8, // Mist
         Unknown = 255
       };
+
+      struct HourlyEntry {
+        uint8_t day = 0;
+        uint8_t hour = 0;
+        int8_t tempC = 0;
+        Icons iconId = Icons::Unknown;
+      };
+      static_assert(sizeof(HourlyEntry) == 4, "HourlyEntry must remain 4 bytes for RAM budget");
 
       class Temperature {
       public:
@@ -158,7 +167,19 @@ namespace Pinetime {
       std::optional<CurrentWeather> Current() const;
       std::optional<Forecast> GetForecast() const;
 
+      void SetFromHomeAssistant(int16_t curTempX10, Icons iconId, int16_t sunriseMin, int16_t sunsetMin, const char* location, uint8_t locationLen);
+      void SetHourlyForecastChunk(uint8_t offset, uint8_t count, uint8_t totalCount, const HourlyEntry* entries);
+
+      uint8_t GetHourlyCount() const;
+      const HourlyEntry& GetHourlyEntry(uint8_t idx) const {
+        return hourlyForecast[idx < MaxNbHourlyForecast ? idx : 0];
+      }
+      uint32_t GetHourlyVersion() const {
+        return hourlyVersion;
+      }
+
       [[nodiscard]] bool IsNight() const;
+      [[nodiscard]] bool IsNightAtHour(uint8_t hour) const;
 
     private:
       // 00050000-78fc-48fe-8e23-433b3a1942d0
@@ -192,6 +213,11 @@ namespace Pinetime {
 
       std::optional<CurrentWeather> currentWeather;
       std::optional<Forecast> forecast;
+
+      std::array<HourlyEntry, MaxNbHourlyForecast> hourlyForecast {};
+      uint64_t hourlyTimestamp = 0;
+      uint8_t hourlyCount = 0;
+      uint32_t hourlyVersion = 1;
     };
   }
 }

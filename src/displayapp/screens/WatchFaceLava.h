@@ -5,7 +5,6 @@
 #include <lvgl/lvgl.h>
 #include <chrono>
 #include <cstdint>
-#include <optional>
 #include "displayapp/apps/Apps.h"
 #include "displayapp/screens/Screen.h"
 #include "displayapp/Controllers.h"
@@ -44,7 +43,6 @@ namespace Pinetime {
         ~WatchFaceLava() override;
 
         void Refresh() override;
-        bool OnTouchEvent(TouchEvents event) override;
         void OnDisplaySleep() override;
         void OnDisplayWake() override;
 
@@ -115,8 +113,6 @@ namespace Pinetime {
         void StepAnimation(float dtSec);
 
         void UpdateTimeDigits(bool animate);
-        void SetInfoOverlayVisible(bool visible);
-        void RefreshInfoOverlay(bool forceUpdate);
 
         // Zero-cache direct 5-primitive digits (~800 B total, zero extra malloc!)
         PreparedDigit digits[4] {};
@@ -133,55 +129,14 @@ namespace Pinetime {
         TickType_t lastStepTick = 0;
         bool needFullInvalidate = true;
 
-        bool infoVisible = false;
         bool isSleeping = false;
-        TickType_t lastTapTick = 0;
 
         lv_obj_t* bgObject;
 
-        // Tap-to-reveal overlay widgets (same clean pattern as WatchFacePolygons)
-        lv_obj_t* topPanel;
-        lv_obj_t* notificationIcon;
-        lv_obj_t* servicesIcons;
-        lv_obj_t* bleIcon;
-        lv_obj_t* batteryValue;
-        lv_obj_t* labelDateWeek;
-
-        lv_obj_t* bottomPanel;
-        lv_obj_t* stepIcon;
-        lv_obj_t* stepValue;
-        lv_obj_t* heartbeatIcon;
-        lv_obj_t* heartbeatValue;
-        lv_obj_t* weatherIcon;
-        lv_obj_t* weatherValue;
-
-        Utility::DirtyValue<uint8_t> batteryPercentRemaining {};
-        Utility::DirtyValue<bool> powerPresent {};
-        Utility::DirtyValue<bool> bleState {};
-        Utility::DirtyValue<bool> alarmEnabled {};
-        Utility::DirtyValue<bool> timerRunning {};
-        Utility::DirtyValue<bool> stopWatchRunning {};
-        Utility::DirtyValue<bool> pomodoroRunning {};
-        Utility::DirtyValue<bool> notificationState {};
-        Utility::DirtyValue<uint32_t> stepCount {};
-        Utility::DirtyValue<uint8_t> heartbeat {};
-        Utility::DirtyValue<bool> heartbeatRunning {};
         Utility::DirtyValue<std::chrono::time_point<std::chrono::system_clock, std::chrono::minutes>> currentDateTime {};
-        Utility::DirtyValue<std::chrono::time_point<std::chrono::system_clock, std::chrono::days>> currentDate {};
-        Utility::DirtyValue<std::optional<Controllers::SimpleWeatherService::CurrentWeather>> currentWeather {};
 
         Controllers::DateTime& dateTimeController;
-        const Controllers::Battery& batteryController;
-        const Controllers::Ble& bleController;
-        const Controllers::AlarmController& alarmController;
-        Controllers::Timer& timerController;
-        Controllers::StopWatchController& stopWatchController;
-        Controllers::PomodoroController& pomodoroController;
-        Controllers::NotificationManager& notificationManager;
         Controllers::Settings& settingsController;
-        Controllers::HeartRateController& heartRateController;
-        Controllers::MotionController& motionController;
-        Controllers::SimpleWeatherService& weatherService;
 
         lv_task_t* taskRefresh;
       };

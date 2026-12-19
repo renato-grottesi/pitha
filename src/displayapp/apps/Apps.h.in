@@ -60,9 +60,11 @@ namespace Pinetime {
       SettingSteps,
       SettingSetDateTime,
       SettingChimes,
+      SettingHaptics,
       SettingShakeThreshold,
       SettingBluetooth,
       SettingOTA,
+      AtAGlance,
       Error
     };
 
@@ -101,7 +103,8 @@ namespace Pinetime {
     using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps, Apps::Breathe>;
 #endif
     using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel>;
-    using HomeAssistantAppTypes = TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::HaBtRestart>;
+    using HomeAssistantAppTypes =
+      TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::Weather, Apps::HaBtRestart>;
 
     template <WatchFace... Ws>
     struct WatchFaceTypeList {
