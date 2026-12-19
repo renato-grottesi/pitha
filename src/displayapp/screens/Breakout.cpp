@@ -1,5 +1,8 @@
 #include "displayapp/screens/Breakout.h"
+#include "displayapp/screens/GameMenu.h"
 #include <algorithm>
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <FreeRTOS.h>
@@ -174,34 +177,175 @@ namespace {
     return LV_DESIGN_RES_OK;
   }
 
-  struct SavedBreakoutState {
-    bool valid = false;
-    std::array<uint8_t, (Breakout::GridCols * Breakout::GridRows + 3) / 4> bricks {};
-    uint8_t state = 0;
-    uint8_t level = 0;
-    uint8_t lives = 3;
-    uint8_t bricksRemaining = 0;
-    uint32_t score = 0;
-    int32_t paddleXQ4 = 0;
-    int32_t ballXQ4 = 0;
-    int32_t ballYQ4 = 0;
-    int32_t ballVxQ4 = 16;
-    int32_t ballVyQ4 = -24;
+  constexpr const char* kSavePath = "/breakout.sav";
+  constexpr uint32_t kSaveMagic = 0x42524B31u; // "BRK1"
+  constexpr uint8_t kSaveVersion = 1;
+
+  struct SaveData {
+    uint32_t magic;
+    uint8_t version;
+    uint8_t hasActiveGame;
+    uint8_t unlockedLevels;
+    uint8_t state;
+    uint8_t level;
+    uint8_t lives;
+    uint8_t bricksRemaining;
+    uint8_t reserved;
+    uint32_t score;
+    uint32_t highScore;
+    uint8_t bricks[(Breakout::GridCols * Breakout::GridRows + 3) / 4];
+    int32_t paddleXQ4;
+    int32_t ballXQ4;
+    int32_t ballYQ4;
+    int32_t ballVxQ4;
+    int32_t ballVyQ4;
+    uint32_t checksum;
   };
-  SavedBreakoutState savedState {};
+
+  lv_design_res_t MenuDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    auto* game = static_cast<Breakout*>(obj->user_data);
+    if (game != nullptr) {
+      return game->OnMenuDesign(clipArea, mode);
+    }
+    return LV_DESIGN_RES_OK;
+  }
+
+  void MenuEventCb(lv_obj_t* obj, lv_event_t event) {
+    auto* game = static_cast<Breakout*>(obj->user_data);
+    if (game != nullptr) {
+      game->OnMenuEvent(obj, event);
+    }
+  }
 }
 
 Breakout::Breakout(Controllers::MotionController& motionController,
                    Controllers::MotorController& motorController,
-                   System::SystemTask& systemTask)
-  : motionController {motionController}, motorController {motorController}, wakeLock(systemTask) {
-
-  wakeLock.Lock();
+                   System::SystemTask& systemTask,
+                   Controllers::FS& filesystem)
+  : motionController {motionController}, motorController {motorController}, wakeLock(systemTask), filesystem {filesystem} {
 
   rngState = static_cast<uint32_t>(xTaskGetTickCount()) ^ (static_cast<uint32_t>(motionController.X()) << 16) ^
              static_cast<uint32_t>(motionController.Y()) ^ 0x9E3779B9U;
   if (rngState == 0) {
     rngState = 1;
+  }
+
+  LoadSave();
+  ShowMenu();
+  taskRefresh = lv_task_create(RefreshTaskCallback, 30, LV_TASK_PRIO_MID, this);
+}
+
+Breakout::~Breakout() {
+  if (saveDirty || (view == View::Playing && state != GameState::GameOver && state != GameState::Victory)) {
+    WriteSave();
+  }
+  lv_task_del(taskRefresh);
+  CleanupViews();
+}
+
+void Breakout::LoadSave() {
+  SaveData data {};
+  if (!GameMenu::LoadFile(filesystem, kSavePath, &data, sizeof(data))) {
+    return;
+  }
+  if (data.magic != kSaveMagic || data.version != kSaveVersion) {
+    return;
+  }
+  if (data.checksum != GameMenu::Checksum(&data, offsetof(SaveData, checksum))) {
+    return;
+  }
+  unlockedLevels = std::clamp<uint8_t>(data.unlockedLevels, 1, NumLevels);
+  highScore = data.highScore;
+  hasActiveGame = (data.hasActiveGame != 0) && (data.state != static_cast<uint8_t>(GameState::GameOver)) &&
+                  (data.state != static_cast<uint8_t>(GameState::Victory));
+  if (hasActiveGame) {
+    std::memcpy(bricks.data(), data.bricks, bricks.size());
+    state = static_cast<GameState>((data.state == static_cast<uint8_t>(GameState::Playing)) ? static_cast<uint8_t>(GameState::Paused)
+                                                                                              : data.state);
+    level = static_cast<uint8_t>(data.level % NumLevels);
+    lives = std::clamp<uint8_t>(data.lives, 1, 3);
+    bricksRemaining = data.bricksRemaining;
+    score = data.score;
+    paddleXQ4 = std::clamp<int32_t>(data.paddleXQ4, PaddleMinX * 16, PaddleMaxX * 16);
+    ballXQ4 = std::clamp<int32_t>(data.ballXQ4, LeftWallQ4, RightWallQ4);
+    ballYQ4 = std::clamp<int32_t>(data.ballYQ4, TopWallQ4, (ScreenH - 1) * 16);
+    ballVxQ4 = (data.ballVxQ4 == 0) ? 16 : data.ballVxQ4;
+    ballVyQ4 = (data.ballVyQ4 == 0) ? -24 : data.ballVyQ4;
+  }
+}
+
+void Breakout::WriteSave() {
+  SaveData data {};
+  data.magic = kSaveMagic;
+  data.version = kSaveVersion;
+  data.hasActiveGame = (hasActiveGame && state != GameState::GameOver && state != GameState::Victory) ? 1 : 0;
+  data.unlockedLevels = unlockedLevels;
+  data.state = static_cast<uint8_t>((state == GameState::Playing) ? GameState::Paused : state);
+  data.level = level;
+  data.lives = lives;
+  data.bricksRemaining = bricksRemaining;
+  data.score = score;
+  data.highScore = highScore;
+  std::memcpy(data.bricks, bricks.data(), bricks.size());
+  data.paddleXQ4 = paddleXQ4;
+  data.ballXQ4 = ballXQ4;
+  data.ballYQ4 = ballYQ4;
+  data.ballVxQ4 = ballVxQ4;
+  data.ballVyQ4 = ballVyQ4;
+  data.checksum = GameMenu::Checksum(&data, offsetof(SaveData, checksum));
+  GameMenu::SaveFile(filesystem, kSavePath, &data, sizeof(data));
+  saveDirty = false;
+}
+
+void Breakout::CleanupViews() {
+  lv_obj_clean(lv_scr_act());
+  menuObj = nullptr;
+  playfieldObj = nullptr;
+  hudLabel = nullptr;
+  statusBox = nullptr;
+  statusLabel = nullptr;
+}
+
+void Breakout::ShowMenu() {
+  if (wakeLocked) {
+    wakeLock.Release();
+    wakeLocked = false;
+  }
+  CleanupViews();
+  view = View::Menu;
+  menuObj = lv_obj_create(lv_scr_act(), nullptr);
+  lv_obj_set_pos(menuObj, 0, 0);
+  lv_obj_set_size(menuObj, ScreenW, ScreenH);
+  lv_obj_set_click(menuObj, true);
+  menuObj->user_data = this;
+  lv_obj_set_design_cb(menuObj, MenuDesignCb);
+  lv_obj_set_event_cb(menuObj, MenuEventCb);
+  lv_obj_invalidate(menuObj);
+}
+
+void Breakout::ShowLevelSelect() {
+  if (wakeLocked) {
+    wakeLock.Release();
+    wakeLocked = false;
+  }
+  CleanupViews();
+  view = View::LevelSelect;
+  menuObj = lv_obj_create(lv_scr_act(), nullptr);
+  lv_obj_set_pos(menuObj, 0, 0);
+  lv_obj_set_size(menuObj, ScreenW, ScreenH);
+  lv_obj_set_click(menuObj, true);
+  menuObj->user_data = this;
+  lv_obj_set_design_cb(menuObj, MenuDesignCb);
+  lv_obj_set_event_cb(menuObj, MenuEventCb);
+  lv_obj_invalidate(menuObj);
+}
+
+void Breakout::ShowGame(bool isNew, uint8_t startLevel) {
+  CleanupViews();
+  view = View::Playing;
+  if (!wakeLocked) {
+    wakeLock.Lock();
+    wakeLocked = true;
   }
 
   playfieldObj = lv_obj_create(lv_scr_act(), nullptr);
@@ -232,53 +376,95 @@ Breakout::Breakout(Controllers::MotionController& motionController,
   lv_obj_set_auto_realign(statusLabel, true);
   lv_obj_align(statusLabel, statusBox, LV_ALIGN_CENTER, 0, 0);
 
-  if (savedState.valid) {
-    bricks = savedState.bricks;
-    state = static_cast<GameState>(savedState.state);
-    level = savedState.level;
-    lives = savedState.lives;
-    bricksRemaining = savedState.bricksRemaining;
-    score = savedState.score;
-    paddleXQ4 = savedState.paddleXQ4;
-    ballXQ4 = savedState.ballXQ4;
-    ballYQ4 = savedState.ballYQ4;
-    ballVxQ4 = savedState.ballVxQ4;
-    ballVyQ4 = savedState.ballVyQ4;
+  if (isNew || !hasActiveGame) {
+    score = 0;
+    lives = 3;
+    hasActiveGame = true;
+    justUnlockedNext = false;
+    paddleXQ4 = ((ScreenW - PaddleW) / 2) * 16;
+    prevPaddleX = static_cast<int16_t>(paddleXQ4 >> 4);
+    LoadLevel(startLevel);
+    saveDirty = true;
+    WriteSave();
+  } else {
     prevPaddleX = static_cast<int16_t>(paddleXQ4 >> 4);
     prevBallX = static_cast<int16_t>(ballXQ4 >> 4);
     prevBallY = static_cast<int16_t>(ballYQ4 >> 4);
     hudDirty = true;
     lv_obj_invalidate(playfieldObj);
-  } else {
-    paddleXQ4 = ((ScreenW - PaddleW) / 2) * 16;
-    prevPaddleX = static_cast<int16_t>(paddleXQ4 >> 4);
-    LoadLevel(0);
   }
   UpdateHud();
   UpdateBanner();
-
-  taskRefresh = lv_task_create(RefreshTaskCallback, 30, LV_TASK_PRIO_MID, this);
 }
 
-Breakout::~Breakout() {
-  if (state == GameState::GameOver || state == GameState::Victory) {
-    savedState.valid = false;
-  } else {
-    savedState.valid = true;
-    savedState.bricks = bricks;
-    savedState.state = static_cast<uint8_t>((state == GameState::Playing) ? GameState::Paused : state);
-    savedState.level = level;
-    savedState.lives = lives;
-    savedState.bricksRemaining = bricksRemaining;
-    savedState.score = score;
-    savedState.paddleXQ4 = paddleXQ4;
-    savedState.ballXQ4 = ballXQ4;
-    savedState.ballYQ4 = ballYQ4;
-    savedState.ballVxQ4 = ballVxQ4;
-    savedState.ballVyQ4 = ballVyQ4;
+lv_design_res_t Breakout::OnMenuDesign(const lv_area_t* clipArea, lv_design_mode_t mode) {
+  if (mode == LV_DESIGN_COVER_CHK) {
+    return LV_DESIGN_RES_COVER;
   }
-  lv_task_del(taskRefresh);
-  lv_obj_clean(lv_scr_act());
+  if (mode != LV_DESIGN_DRAW_MAIN || clipArea == nullptr) {
+    return LV_DESIGN_RES_OK;
+  }
+  if (view == View::LevelSelect) {
+    GameMenu::DrawLevelSelect(clipArea, unlockedLevels, highScore);
+  } else {
+    char sub[28];
+    std::snprintf(sub,
+                  sizeof(sub),
+                  "LV %u | %lu | %uL",
+                  static_cast<unsigned>(level + 1),
+                  static_cast<unsigned long>(score),
+                  static_cast<unsigned>(lives));
+    GameMenu::DrawMainMenu(clipArea, "BREAKOUT", "TILT TO PLAY", hasActiveGame, sub, highScore);
+  }
+  return LV_DESIGN_RES_OK;
+}
+
+void Breakout::OnMenuEvent(lv_obj_t*, lv_event_t event) {
+  if (event != LV_EVENT_CLICKED) {
+    return;
+  }
+  lv_indev_t* indev = lv_indev_get_act();
+  if (indev == nullptr) {
+    return;
+  }
+  lv_point_t pt {};
+  lv_indev_get_point(indev, &pt);
+
+  if (view == View::LevelSelect) {
+    const int8_t picked = GameMenu::HitTestLevelSelect(pt.x, pt.y, unlockedLevels);
+    if (picked >= 0) {
+      pendingLevel = static_cast<uint8_t>(picked);
+      motorController.RunUiHaptic(16);
+      pendingAction = PendingAction::StartSelectedLevel;
+    } else {
+      motorController.RunUiHaptic(6);
+    }
+    return;
+  }
+
+  const auto action = GameMenu::HitTestMainMenu(pt.x, pt.y, hasActiveGame);
+  if (action == GameMenu::MenuAction::Continue) {
+    motorController.RunUiHaptic(12);
+    pendingAction = PendingAction::ContinueGame;
+  } else if (action == GameMenu::MenuAction::NewGame) {
+    motorController.RunUiHaptic(14);
+    pendingAction = PendingAction::ShowLevelSelect;
+  }
+}
+
+bool Breakout::OnButtonPushed() {
+  if (view == View::Playing) {
+    WriteSave();
+    motorController.RunUiHaptic(10);
+    ShowMenu();
+    return true;
+  }
+  if (view == View::LevelSelect) {
+    motorController.RunUiHaptic(10);
+    ShowMenu();
+    return true;
+  }
+  return false;
 }
 
 uint8_t Breakout::GetBrick(uint8_t col, uint8_t row) const {
@@ -366,8 +552,10 @@ void Breakout::UpdateHud() {
 }
 
 void Breakout::UpdateBanner() {
-  if (state == GameState::Playing) {
-    lv_obj_set_hidden(statusBox, true);
+  if (state == GameState::Playing || statusBox == nullptr || statusLabel == nullptr) {
+    if (statusBox != nullptr) {
+      lv_obj_set_hidden(statusBox, true);
+    }
     return;
   }
 
@@ -379,14 +567,18 @@ void Breakout::UpdateBanner() {
       lv_label_set_text_static(statusLabel, "PAUSED\nTap to resume");
       break;
     case GameState::LevelClear:
-      lv_label_set_text_fmt(statusLabel, "CLEAR!\nTap for Lv %u", static_cast<unsigned>(level + 2));
+      if (justUnlockedNext) {
+        lv_label_set_text_fmt(statusLabel, "LV %u UNLOCKED!\nTap to play", static_cast<unsigned>(level + 2));
+      } else {
+        lv_label_set_text_fmt(statusLabel, "CLEAR!\nTap for Lv %u", static_cast<unsigned>(level + 2));
+      }
       break;
     case GameState::Victory:
-      lv_label_set_text_static(statusLabel, "YOU WIN!\nTap to replay");
+      lv_label_set_text_static(statusLabel, "YOU WIN!\nTap for levels");
       break;
     case GameState::GameOver:
     default:
-      lv_label_set_text_static(statusLabel, "GAME OVER\nTap to retry");
+      lv_label_set_text_static(statusLabel, "GAME OVER\nTap for levels");
       break;
   }
 
@@ -443,6 +635,11 @@ void Breakout::StepBall() {
       } else {
         lives = 0;
         state = GameState::GameOver;
+        hasActiveGame = false;
+        if (score > highScore) {
+          highScore = score;
+        }
+        WriteSave();
       }
       motorController.RunForDuration(50);
       hudDirty = true;
@@ -536,12 +733,27 @@ void Breakout::StepBall() {
           InvalidateRect(rx1, ry1, rx2, ry2);
 
           score += (newHp == 0) ? 30U : 10U;
+          if (score > highScore) {
+            highScore = score;
+          }
+          saveDirty = true;
           hudDirty = true;
 
           if (newHp == 0 && bricksRemaining > 0) {
             bricksRemaining--;
             if (bricksRemaining == 0) {
-              state = (level + 1 >= NumLevels) ? GameState::Victory : GameState::LevelClear;
+              justUnlockedNext = false;
+              if (level + 1 >= NumLevels) {
+                state = GameState::Victory;
+                hasActiveGame = false;
+              } else {
+                state = GameState::LevelClear;
+                if (level + 2 > unlockedLevels) {
+                  unlockedLevels = static_cast<uint8_t>(level + 2);
+                  justUnlockedNext = true;
+                }
+              }
+              WriteSave();
               motorController.RunForDuration(40);
               UpdateBanner();
               return;
@@ -704,6 +916,31 @@ void Breakout::DrawPlayfield(lv_obj_t* obj, const lv_area_t* clipArea) {
 }
 
 void Breakout::Refresh() {
+  if (pendingAction != PendingAction::None) {
+    const PendingAction action = pendingAction;
+    pendingAction = PendingAction::None;
+    switch (action) {
+      case PendingAction::ShowMenu:
+        ShowMenu();
+        break;
+      case PendingAction::ShowLevelSelect:
+        ShowLevelSelect();
+        break;
+      case PendingAction::ContinueGame:
+        ShowGame(false, level);
+        break;
+      case PendingAction::StartSelectedLevel:
+        ShowGame(true, pendingLevel);
+        break;
+      case PendingAction::None:
+        break;
+    }
+    return;
+  }
+  if (view != View::Playing) {
+    return;
+  }
+
   if (state == GameState::Ready || state == GameState::Playing) {
     UpdatePaddleFromAccel();
     const int16_t curPaddleX = static_cast<int16_t>(paddleXQ4 >> 4);
@@ -736,16 +973,25 @@ void Breakout::Refresh() {
 }
 
 bool Breakout::OnTouchEvent(TouchEvents event) {
+  if (view == View::Menu) {
+    return false;
+  }
+  if (view == View::LevelSelect) {
+    if (event == TouchEvents::SwipeDown) {
+      pendingAction = PendingAction::ShowMenu;
+      return true;
+    }
+    return true;
+  }
+
   if (event == TouchEvents::SwipeDown) {
     return false;
   }
 
   if (event == TouchEvents::LongTap) {
-    score = 0;
-    lives = 3;
-    LoadLevel(0);
-    UpdateHud();
-    UpdateBanner();
+    WriteSave();
+    pendingAction = PendingAction::ShowMenu;
+    motorController.RunUiHaptic(10);
     return true;
   }
 
@@ -761,31 +1007,30 @@ bool Breakout::OnTouchEvent(TouchEvents event) {
         UpdateBanner();
         break;
       case GameState::LevelClear:
+        justUnlockedNext = false;
         LoadLevel(static_cast<uint8_t>(level + 1U));
+        saveDirty = true;
+        WriteSave();
         UpdateHud();
         UpdateBanner();
         break;
       case GameState::GameOver:
       case GameState::Victory:
-        score = 0;
-        lives = 3;
-        LoadLevel(0);
-        UpdateHud();
-        UpdateBanner();
+        pendingAction = PendingAction::ShowLevelSelect;
         break;
     }
     return true;
   }
 
-  if (state == GameState::Ready) {
+  if (state == GameState::Ready && unlockedLevels > 1) {
     if (event == TouchEvents::SwipeLeft) {
-      LoadLevel(static_cast<uint8_t>((level + 1U) % NumLevels));
+      LoadLevel(static_cast<uint8_t>((level + 1U) % unlockedLevels));
       UpdateHud();
       UpdateBanner();
       return true;
     }
     if (event == TouchEvents::SwipeRight) {
-      LoadLevel(static_cast<uint8_t>((level + NumLevels - 1U) % NumLevels));
+      LoadLevel(static_cast<uint8_t>((level + unlockedLevels - 1U) % unlockedLevels));
       UpdateHud();
       UpdateBanner();
       return true;

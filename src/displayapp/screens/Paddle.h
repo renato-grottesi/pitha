@@ -6,6 +6,7 @@
 #include "displayapp/apps/Apps.h"
 #include "displayapp/Controllers.h"
 #include "displayapp/screens/Symbols.h"
+#include "components/fs/FS.h"
 #include "components/motion/MotionController.h"
 #include "components/motor/MotorController.h"
 #include "systemtask/SystemTask.h"
@@ -19,14 +20,35 @@ namespace Pinetime {
       public:
         Paddle(Controllers::MotionController& motionController,
                Controllers::MotorController& motorController,
-               System::SystemTask& systemTask);
+               System::SystemTask& systemTask,
+               Controllers::FS& filesystem);
         ~Paddle() override;
 
         void Refresh() override;
         bool OnTouchEvent(TouchEvents event) override;
+        bool OnButtonPushed() override;
         void DrawPlayfield(lv_obj_t* obj, const lv_area_t* clipArea);
+        lv_design_res_t OnMenuDesign(const lv_area_t* clipArea, lv_design_mode_t mode);
+        void OnMenuEvent(lv_obj_t* obj, lv_event_t event);
 
       private:
+        enum class View : uint8_t {
+          Menu = 0,
+          Playing,
+        };
+
+        enum class PendingAction : uint8_t {
+          None = 0,
+          ContinueGame,
+          NewGame,
+        };
+
+        void LoadSave();
+        void WriteSave();
+        void CleanupViews();
+        void ShowMenu();
+        void ShowGame(bool isNew);
+
         uint32_t NextRand();
         void CalibrateNeutralY();
         void RollAiAimOffset();
@@ -42,6 +64,13 @@ namespace Pinetime {
         Controllers::MotionController& motionController;
         Controllers::MotorController& motorController;
         System::WakeLock wakeLock;
+        Controllers::FS& filesystem;
+
+        View view = View::Menu;
+        PendingAction pendingAction = PendingAction::None;
+        bool hasActiveGame = false;
+        bool saveDirty = false;
+        bool wakeLocked = false;
 
         uint32_t rngState = 1;
         int32_t neutralY = 0;
@@ -62,11 +91,13 @@ namespace Pinetime {
 
         uint8_t playerScore = 0;
         uint8_t aiScore = 0;
+        uint32_t highScore = 0;
         uint8_t rallyHits = 0;
         uint8_t serveDelayTicks = 0;
         bool paused = false;
         bool scoreDirty = true;
 
+        lv_obj_t* menuObj = nullptr;
         lv_obj_t* playfieldObj = nullptr;
         lv_obj_t* playerScoreLabel = nullptr;
         lv_obj_t* aiScoreLabel = nullptr;
@@ -82,7 +113,10 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::paddle;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        return new Screens::Paddle(controllers.motionController, controllers.motorController, *controllers.systemTask);
+        return new Screens::Paddle(controllers.motionController,
+                                   controllers.motorController,
+                                   *controllers.systemTask,
+                                   controllers.filesystem);
       };
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {

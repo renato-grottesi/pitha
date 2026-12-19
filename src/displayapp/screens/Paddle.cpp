@@ -1,5 +1,8 @@
 #include "displayapp/screens/Paddle.h"
+#include "displayapp/screens/GameMenu.h"
 #include <algorithm>
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <FreeRTOS.h>
@@ -8,6 +11,10 @@
 using namespace Pinetime::Applications::Screens;
 
 namespace {
+  constexpr const char* kSavePath = "/paddle.sav";
+  constexpr uint32_t kSaveMagic = 0x50444C31u; // "PDL1"
+  constexpr uint8_t kSaveVersion = 1;
+
   constexpr int16_t ScreenW = 240;
   constexpr int16_t ScreenH = 240;
 
@@ -35,6 +42,26 @@ namespace {
   constexpr int32_t AiReturnSpeedQ4 = 32;
   constexpr int32_t AiDeadBandQ4 = 48;
 
+  struct SaveData {
+    uint32_t magic;
+    uint8_t version;
+    uint8_t hasActiveGame;
+    uint8_t playerScore;
+    uint8_t aiScore;
+    uint8_t rallyHits;
+    uint8_t serveDelayTicks;
+    uint16_t reserved;
+    uint32_t highScore;
+    int32_t playerYQ4;
+    int32_t aiYQ4;
+    int32_t aiAimOffsetQ4;
+    int32_t ballXQ4;
+    int32_t ballYQ4;
+    int32_t ballVxQ4;
+    int32_t ballVyQ4;
+    uint32_t checksum;
+  };
+
   lv_design_res_t PlayfieldDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
     if (mode == LV_DESIGN_COVER_CHK) {
       return LV_DESIGN_RES_COVER;
@@ -48,34 +75,130 @@ namespace {
     return LV_DESIGN_RES_OK;
   }
 
-  struct SavedPaddleState {
-    bool valid = false;
-    uint8_t playerScore = 0;
-    uint8_t aiScore = 0;
-    uint8_t rallyHits = 0;
-    uint8_t serveDelayTicks = 0;
-    int32_t playerYQ4 = 0;
-    int32_t aiYQ4 = 0;
-    int32_t aiAimOffsetQ4 = 0;
-    int32_t ballXQ4 = 0;
-    int32_t ballYQ4 = 0;
-    int32_t ballVxQ4 = 26;
-    int32_t ballVyQ4 = 10;
-  };
-  SavedPaddleState savedState {};
+  lv_design_res_t MenuDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    auto* game = static_cast<Paddle*>(obj->user_data);
+    if (game != nullptr) {
+      return game->OnMenuDesign(clipArea, mode);
+    }
+    return LV_DESIGN_RES_OK;
+  }
+
+  void MenuEventCb(lv_obj_t* obj, lv_event_t event) {
+    auto* game = static_cast<Paddle*>(obj->user_data);
+    if (game != nullptr) {
+      game->OnMenuEvent(obj, event);
+    }
+  }
 }
 
 Paddle::Paddle(Controllers::MotionController& motionController,
                Controllers::MotorController& motorController,
-               System::SystemTask& systemTask)
-  : motionController {motionController}, motorController {motorController}, wakeLock(systemTask) {
-
-  wakeLock.Lock();
+               System::SystemTask& systemTask,
+               Controllers::FS& filesystem)
+  : motionController {motionController}, motorController {motorController}, wakeLock(systemTask), filesystem {filesystem} {
 
   rngState = static_cast<uint32_t>(xTaskGetTickCount()) ^ (static_cast<uint32_t>(motionController.X()) << 16) ^
              static_cast<uint32_t>(motionController.Y()) ^ 0x9E3779B9U;
   if (rngState == 0) {
     rngState = 1;
+  }
+
+  LoadSave();
+  ShowMenu();
+  taskRefresh = lv_task_create(RefreshTaskCallback, 30, LV_TASK_PRIO_MID, this);
+}
+
+Paddle::~Paddle() {
+  if (saveDirty || view == View::Playing) {
+    WriteSave();
+  }
+  lv_task_del(taskRefresh);
+  CleanupViews();
+}
+
+void Paddle::LoadSave() {
+  SaveData data {};
+  if (!GameMenu::LoadFile(filesystem, kSavePath, &data, sizeof(data))) {
+    return;
+  }
+  if (data.magic != kSaveMagic || data.version != kSaveVersion) {
+    return;
+  }
+  if (data.checksum != GameMenu::Checksum(&data, offsetof(SaveData, checksum))) {
+    return;
+  }
+  highScore = data.highScore;
+  hasActiveGame = (data.hasActiveGame != 0);
+  if (hasActiveGame) {
+    playerScore = data.playerScore;
+    aiScore = data.aiScore;
+    rallyHits = data.rallyHits;
+    serveDelayTicks = data.serveDelayTicks;
+    playerYQ4 = std::clamp<int32_t>(data.playerYQ4, PaddleMinY * 16, PaddleMaxY * 16);
+    aiYQ4 = std::clamp<int32_t>(data.aiYQ4, PaddleMinY * 16, PaddleMaxY * 16);
+    aiAimOffsetQ4 = data.aiAimOffsetQ4;
+    ballXQ4 = data.ballXQ4;
+    ballYQ4 = std::clamp<int32_t>(data.ballYQ4, TopWallQ4, BottomWallQ4);
+    ballVxQ4 = (data.ballVxQ4 == 0) ? 26 : data.ballVxQ4;
+    ballVyQ4 = data.ballVyQ4;
+  }
+}
+
+void Paddle::WriteSave() {
+  SaveData data {};
+  data.magic = kSaveMagic;
+  data.version = kSaveVersion;
+  data.hasActiveGame = hasActiveGame ? 1 : 0;
+  data.playerScore = playerScore;
+  data.aiScore = aiScore;
+  data.rallyHits = rallyHits;
+  data.serveDelayTicks = serveDelayTicks;
+  data.highScore = highScore;
+  data.playerYQ4 = playerYQ4;
+  data.aiYQ4 = aiYQ4;
+  data.aiAimOffsetQ4 = aiAimOffsetQ4;
+  data.ballXQ4 = ballXQ4;
+  data.ballYQ4 = ballYQ4;
+  data.ballVxQ4 = ballVxQ4;
+  data.ballVyQ4 = ballVyQ4;
+  data.checksum = GameMenu::Checksum(&data, offsetof(SaveData, checksum));
+  GameMenu::SaveFile(filesystem, kSavePath, &data, sizeof(data));
+  saveDirty = false;
+}
+
+void Paddle::CleanupViews() {
+  lv_obj_clean(lv_scr_act());
+  menuObj = nullptr;
+  playfieldObj = nullptr;
+  playerScoreLabel = nullptr;
+  aiScoreLabel = nullptr;
+  pauseBox = nullptr;
+  pauseLabel = nullptr;
+}
+
+void Paddle::ShowMenu() {
+  if (wakeLocked) {
+    wakeLock.Release();
+    wakeLocked = false;
+  }
+  CleanupViews();
+  view = View::Menu;
+  menuObj = lv_obj_create(lv_scr_act(), nullptr);
+  lv_obj_set_pos(menuObj, 0, 0);
+  lv_obj_set_size(menuObj, ScreenW, ScreenH);
+  lv_obj_set_click(menuObj, true);
+  menuObj->user_data = this;
+  lv_obj_set_design_cb(menuObj, MenuDesignCb);
+  lv_obj_set_event_cb(menuObj, MenuEventCb);
+  lv_obj_invalidate(menuObj);
+}
+
+void Paddle::ShowGame(bool isNew) {
+  CleanupViews();
+  view = View::Playing;
+  if (!wakeLocked) {
+    wakeLock.Lock();
+    wakeLocked = true;
   }
 
   playfieldObj = lv_obj_create(lv_scr_act(), nullptr);
@@ -115,19 +238,10 @@ Paddle::Paddle(Controllers::MotionController& motionController,
   lv_obj_set_auto_realign(pauseLabel, true);
   lv_obj_align(pauseLabel, pauseBox, LV_ALIGN_CENTER, 0, 0);
 
-  if (savedState.valid) {
+  if (isNew || !hasActiveGame) {
+    ResetMatch();
+  } else {
     CalibrateNeutralY();
-    playerScore = savedState.playerScore;
-    aiScore = savedState.aiScore;
-    rallyHits = savedState.rallyHits;
-    serveDelayTicks = savedState.serveDelayTicks;
-    playerYQ4 = savedState.playerYQ4;
-    aiYQ4 = savedState.aiYQ4;
-    aiAimOffsetQ4 = savedState.aiAimOffsetQ4;
-    ballXQ4 = savedState.ballXQ4;
-    ballYQ4 = savedState.ballYQ4;
-    ballVxQ4 = savedState.ballVxQ4;
-    ballVyQ4 = savedState.ballVyQ4;
     prevPlayerY = static_cast<int16_t>(playerYQ4 >> 4);
     prevAiY = static_cast<int16_t>(aiYQ4 >> 4);
     prevBallX = static_cast<int16_t>(ballXQ4 >> 4);
@@ -137,28 +251,50 @@ Paddle::Paddle(Controllers::MotionController& motionController,
     UpdateScores();
     UpdatePauseOverlay();
     lv_obj_invalidate(playfieldObj);
-  } else {
-    ResetMatch();
   }
-
-  taskRefresh = lv_task_create(RefreshTaskCallback, 30, LV_TASK_PRIO_MID, this);
 }
 
-Paddle::~Paddle() {
-  savedState.valid = true;
-  savedState.playerScore = playerScore;
-  savedState.aiScore = aiScore;
-  savedState.rallyHits = rallyHits;
-  savedState.serveDelayTicks = serveDelayTicks;
-  savedState.playerYQ4 = playerYQ4;
-  savedState.aiYQ4 = aiYQ4;
-  savedState.aiAimOffsetQ4 = aiAimOffsetQ4;
-  savedState.ballXQ4 = ballXQ4;
-  savedState.ballYQ4 = ballYQ4;
-  savedState.ballVxQ4 = ballVxQ4;
-  savedState.ballVyQ4 = ballVyQ4;
-  lv_task_del(taskRefresh);
-  lv_obj_clean(lv_scr_act());
+lv_design_res_t Paddle::OnMenuDesign(const lv_area_t* clipArea, lv_design_mode_t mode) {
+  if (mode == LV_DESIGN_COVER_CHK) {
+    return LV_DESIGN_RES_COVER;
+  }
+  if (mode != LV_DESIGN_DRAW_MAIN || clipArea == nullptr) {
+    return LV_DESIGN_RES_OK;
+  }
+  char sub[28];
+  std::snprintf(sub, sizeof(sub), "YOU %u - AI %u", static_cast<unsigned>(playerScore), static_cast<unsigned>(aiScore));
+  GameMenu::DrawMainMenu(clipArea, "PONG", "TILT TO PLAY", hasActiveGame, sub, highScore);
+  return LV_DESIGN_RES_OK;
+}
+
+void Paddle::OnMenuEvent(lv_obj_t*, lv_event_t event) {
+  if (event != LV_EVENT_CLICKED) {
+    return;
+  }
+  lv_indev_t* indev = lv_indev_get_act();
+  if (indev == nullptr) {
+    return;
+  }
+  lv_point_t pt {};
+  lv_indev_get_point(indev, &pt);
+  const auto action = GameMenu::HitTestMainMenu(pt.x, pt.y, hasActiveGame);
+  if (action == GameMenu::MenuAction::Continue) {
+    motorController.RunUiHaptic(12);
+    pendingAction = PendingAction::ContinueGame;
+  } else if (action == GameMenu::MenuAction::NewGame) {
+    motorController.RunUiHaptic(16);
+    pendingAction = PendingAction::NewGame;
+  }
+}
+
+bool Paddle::OnButtonPushed() {
+  if (view == View::Playing) {
+    WriteSave();
+    motorController.RunUiHaptic(10);
+    ShowMenu();
+    return true;
+  }
+  return false;
 }
 
 uint32_t Paddle::NextRand() {
@@ -176,7 +312,7 @@ void Paddle::RollAiAimOffset() {
 }
 
 void Paddle::InvalidateRect(int32_t x1, int32_t y1, int32_t x2, int32_t y2) {
-  if (x2 < 0 || x1 >= ScreenW || y2 < 0 || y1 >= ScreenH) {
+  if (playfieldObj == nullptr || x2 < 0 || x1 >= ScreenW || y2 < 0 || y1 >= ScreenH) {
     return;
   }
   lv_area_t area {
@@ -211,6 +347,7 @@ void Paddle::ResetServe(bool towardAi) {
 void Paddle::ResetMatch() {
   playerScore = 0;
   aiScore = 0;
+  hasActiveGame = true;
   paused = false;
   scoreDirty = true;
 
@@ -223,17 +360,26 @@ void Paddle::ResetMatch() {
   ResetServe((NextRand() & 1U) != 0);
   UpdateScores();
   UpdatePauseOverlay();
-  lv_obj_invalidate(playfieldObj);
+  saveDirty = true;
+  WriteSave();
+  if (playfieldObj != nullptr) {
+    lv_obj_invalidate(playfieldObj);
+  }
 }
 
 void Paddle::UpdateScores() {
+  if (playerScoreLabel == nullptr || aiScoreLabel == nullptr) {
+    return;
+  }
   lv_label_set_text_fmt(playerScoreLabel, "%u", static_cast<unsigned>(playerScore));
   lv_label_set_text_fmt(aiScoreLabel, "%u", static_cast<unsigned>(aiScore));
   scoreDirty = false;
 }
 
 void Paddle::UpdatePauseOverlay() {
-  lv_obj_set_hidden(pauseBox, !paused);
+  if (pauseBox != nullptr) {
+    lv_obj_set_hidden(pauseBox, !paused);
+  }
 }
 
 void Paddle::UpdatePlayerFromAccel() {
@@ -250,7 +396,6 @@ void Paddle::UpdatePlayerFromAccel() {
     return;
   }
 
-  // Positive Y points toward top-downhill (screen UP), negative Y points toward bottom-downhill (screen DOWN)
   playerYQ4 += (deltaY > 0) ? -speedQ4 : speedQ4;
   playerYQ4 = std::clamp<int32_t>(playerYQ4, PaddleMinY * 16, PaddleMaxY * 16);
 }
@@ -294,7 +439,6 @@ void Paddle::StepBall() {
     ballXQ4 += ballVxQ4;
     ballYQ4 += ballVyQ4;
 
-    // Top / bottom walls in Q4 fixed-point (keep 1px borders clear at y=0 and y=239)
     if (ballYQ4 < TopWallQ4) {
       ballYQ4 = 2 * TopWallQ4 - ballYQ4;
       ballVyQ4 = std::abs(ballVyQ4);
@@ -308,7 +452,6 @@ void Paddle::StepBall() {
     const int32_t bx2 = bx1 + BallSize - 1;
     const int32_t by2 = by1 + BallSize - 1;
 
-    // Player paddle (left)
     const int32_t py1 = playerYQ4 >> 4;
     const int32_t py2 = py1 + PaddleH - 1;
     if (ballVxQ4 < 0 && bx1 <= PlayerPaddleX + PaddleW - 1 && bx2 >= PlayerPaddleX && by2 >= py1 && by1 <= py2) {
@@ -317,7 +460,6 @@ void Paddle::StepBall() {
       continue;
     }
 
-    // AI paddle (right)
     const int32_t ay1 = aiYQ4 >> 4;
     const int32_t ay2 = ay1 + PaddleH - 1;
     if (ballVxQ4 > 0 && bx2 >= AiPaddleX && bx1 <= AiPaddleX + PaddleW - 1 && by2 >= ay1 && by1 <= ay2) {
@@ -325,12 +467,12 @@ void Paddle::StepBall() {
       continue;
     }
 
-    // Scoring once ball exits left or right edge
     if (ballXQ4 < -BallSize * 16) {
       if (aiScore < 99) {
         aiScore++;
       }
       scoreDirty = true;
+      saveDirty = true;
       motorController.RunForDuration(40);
       ResetServe(false);
       return;
@@ -338,6 +480,12 @@ void Paddle::StepBall() {
     if (ballXQ4 > ScreenW * 16) {
       if (playerScore < 99) {
         playerScore++;
+      }
+      if (playerScore > highScore) {
+        highScore = playerScore;
+        WriteSave();
+      } else {
+        saveDirty = true;
       }
       scoreDirty = true;
       motorController.RunForDuration(25);
@@ -361,7 +509,6 @@ void Paddle::DrawPlayfield(lv_obj_t* obj, const lv_area_t* clipArea) {
   const int32_t dispW = lv_area_get_width(dispArea);
   const int32_t drawW = drawArea.x2 - drawArea.x1 + 1;
 
-  // 1. Clear invalidated area to black
   if (drawW == dispW) {
     lv_color_t* start = dispBuf + (drawArea.y1 - dispArea->y1) * dispW;
     const int32_t drawH = drawArea.y2 - drawArea.y1 + 1;
@@ -389,11 +536,9 @@ void Paddle::DrawPlayfield(lv_obj_t* obj, const lv_area_t* clipArea) {
     }
   };
 
-  // 2. Top and bottom 1px court borders
   fillWhiteRect(0, 0, ScreenW - 1, 0);
   fillWhiteRect(0, ScreenH - 1, ScreenW - 1, ScreenH - 1);
 
-  // 3. Dashed center net (2px wide at x=119..120, 6px on / 6px off)
   if (drawArea.x1 <= 120 && drawArea.x2 >= 119) {
     const int32_t ny1 = std::max<int32_t>(drawArea.y1, 4);
     const int32_t ny2 = std::min<int32_t>(drawArea.y2, ScreenH - 5);
@@ -409,20 +554,28 @@ void Paddle::DrawPlayfield(lv_obj_t* obj, const lv_area_t* clipArea) {
     }
   }
 
-  // 4. Player and AI paddles
   const int32_t py1 = playerYQ4 >> 4;
   fillWhiteRect(PlayerPaddleX, py1, PlayerPaddleX + PaddleW - 1, py1 + PaddleH - 1);
 
   const int32_t ay1 = aiYQ4 >> 4;
   fillWhiteRect(AiPaddleX, ay1, AiPaddleX + PaddleW - 1, ay1 + PaddleH - 1);
 
-  // 5. Ball
   const int32_t bx1 = ballXQ4 >> 4;
   const int32_t by1 = ballYQ4 >> 4;
   fillWhiteRect(bx1, by1, bx1 + BallSize - 1, by1 + BallSize - 1);
 }
 
 void Paddle::Refresh() {
+  if (pendingAction != PendingAction::None) {
+    const PendingAction action = pendingAction;
+    pendingAction = PendingAction::None;
+    ShowGame(action == PendingAction::NewGame);
+    return;
+  }
+  if (view != View::Playing) {
+    return;
+  }
+
   if (!paused) {
     UpdatePlayerFromAccel();
     UpdateAiPaddle();
@@ -459,6 +612,9 @@ void Paddle::Refresh() {
 }
 
 bool Paddle::OnTouchEvent(TouchEvents event) {
+  if (view == View::Menu) {
+    return false;
+  }
   switch (event) {
     case TouchEvents::SwipeDown:
       return false;

@@ -404,6 +404,8 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Timer.cpp
         displayapp/screens/Dice.cpp
         displayapp/screens/Breakout.cpp
+        displayapp/screens/GameMenu.cpp
+        displayapp/screens/Yahtzee.cpp
         displayapp/screens/PassKey.cpp
         displayapp/screens/Error.cpp
         displayapp/screens/Alarm.cpp
@@ -645,6 +647,8 @@ set(INCLUDE_FILES
         displayapp/screens/Timer.h
         displayapp/screens/Dice.h
         displayapp/screens/Breakout.h
+        displayapp/screens/GameMenu.h
+        displayapp/screens/Yahtzee.h
         displayapp/screens/Alarm.h
         displayapp/Colors.h
         displayapp/widgets/Counter.h
@@ -936,6 +940,8 @@ target_compile_options(lvgl PRIVATE
 
 set_source_files_properties(
         displayapp/screens/Breakout.cpp
+        displayapp/screens/GameMenu.cpp
+        displayapp/screens/Yahtzee.cpp
         displayapp/screens/Breathe.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
