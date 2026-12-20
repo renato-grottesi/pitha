@@ -21,6 +21,7 @@ namespace Pinetime {
     class HeartRateController;
     class MotionController;
     class PomodoroController;
+    class FS;
   }
 
   namespace Applications {
@@ -39,7 +40,8 @@ namespace Pinetime {
                       Controllers::Settings& settingsController,
                       Controllers::HeartRateController& heartRateController,
                       Controllers::MotionController& motionController,
-                      Controllers::SimpleWeatherService& weatherService);
+                      Controllers::SimpleWeatherService& weatherService,
+                      Controllers::FS& filesystem);
         ~WatchFaceLava() override;
 
         void Refresh() override;
@@ -72,6 +74,7 @@ namespace Pinetime {
 
         struct PreparedDigit {
           float cx, cy;
+          float minX, maxX, minY, maxY;
           float segK;
           uint8_t count;
           PreStroke prims[MaxPrims];
@@ -114,7 +117,6 @@ namespace Pinetime {
 
         void UpdateTimeDigits(bool animate);
 
-        // Zero-cache direct 5-primitive digits (~800 B total, zero extra malloc!)
         PreparedDigit digits[4] {};
         uint8_t fromDigit[4] {0, 0, 0, 0};
         uint8_t toDigit[4] {0, 0, 0, 0};
@@ -127,7 +129,7 @@ namespace Pinetime {
         uint8_t lastColorIdx = 0;
         float animTimeSec = 0.0f;
         TickType_t lastStepTick = 0;
-        bool needFullInvalidate = true;
+        bool needFullInvalidate = false;
 
         bool isSleeping = false;
 
@@ -137,6 +139,7 @@ namespace Pinetime {
 
         Controllers::DateTime& dateTimeController;
         Controllers::Settings& settingsController;
+        Controllers::FS& filesystem;
 
         lv_task_t* taskRefresh;
       };
@@ -159,7 +162,8 @@ namespace Pinetime {
                                           controllers.settingsController,
                                           controllers.heartRateController,
                                           controllers.motionController,
-                                          *controllers.weatherController);
+                                          *controllers.weatherController,
+                                          controllers.filesystem);
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {

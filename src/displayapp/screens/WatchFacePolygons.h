@@ -50,32 +50,35 @@ namespace Pinetime {
         void DrawColorSplit(lv_obj_t* obj, const lv_area_t* clipArea);
 
       private:
-        void StepShapes();
+        void StepShapes(uint32_t dtMs);
         void InvalidateMovingPolygons();
 
-        // Center positions & velocities in Q4 fixed-point (16 = 1px)
-        // Start in 3 distinct regions so shapes don't spend too much time overlapping
-        int32_t quadX = 58 * 16;
-        int32_t quadY = 60 * 16;
-        int32_t quadVx = 46;
-        int32_t quadVy = 32;
-        uint16_t quadAngle = 15;
+        // Positions in Q8 fixed-point (256 = 1 px); velocities are per 100 ms (matching original speed)
+        int32_t quadX = 58 * 256;
+        int32_t quadY = 60 * 256;
+        int32_t quadVx = 46 * 16;
+        int32_t quadVy = 32 * 16;
+        int32_t quadAngleQ8 = 15 * 256;
 
-        int32_t hexX = 182 * 16;
-        int32_t hexY = 178 * 16;
-        int32_t hexVx = -38;
-        int32_t hexVy = -49;
-        uint16_t hexAngle = 40;
+        int32_t hexX = 182 * 256;
+        int32_t hexY = 178 * 256;
+        int32_t hexVx = -38 * 16;
+        int32_t hexVy = -49 * 16;
+        int32_t hexAngleQ8 = 40 * 256;
 
-        int32_t triX = 178 * 16;
-        int32_t triY = 64 * 16;
-        int32_t triVx = -44;
-        int32_t triVy = 31;
-        uint16_t triAngle = 85;
+        int32_t triX = 178 * 256;
+        int32_t triY = 64 * 256;
+        int32_t triVx = -44 * 16;
+        int32_t triVy = 31 * 16;
+        int32_t triAngleQ8 = 85 * 256;
 
         lv_point_t quadPts[4] {};
         lv_point_t hexPts[6] {};
         lv_point_t triPts[3] {};
+        lv_point_t prevQuadPts[4] {};
+        lv_point_t prevHexPts[6] {};
+        lv_point_t prevTriPts[3] {};
+
         int16_t quadMinY = 0;
         int16_t quadMaxY = 239;
         int16_t hexMinY = 0;
@@ -83,14 +86,8 @@ namespace Pinetime {
         int16_t triMinY = 0;
         int16_t triMaxY = 239;
 
-        lv_area_t prevQuadArea {};
-        lv_area_t prevHexArea {};
-        lv_area_t prevTriArea {};
-        lv_area_t currQuadArea {};
-        lv_area_t currHexArea {};
-        lv_area_t currTriArea {};
         bool hasPrevBounds = false;
-
+        TickType_t lastStepTick = 0;
         bool isSleeping = false;
 
         lv_obj_t* bgObject;

@@ -392,8 +392,10 @@ void DfuService::DfuImage::Append(uint8_t* data, size_t size) {
   if (bufferWriteIndex > 0 && totalWriteIndex + bufferWriteIndex == totalSize) {
     spiNorFlash.Write(writeOffset + totalWriteIndex, tempBuffer, bufferWriteIndex);
     totalWriteIndex += bufferWriteIndex;
-    if (totalSize < maxSize)
-      WriteMagicNumber();
+  }
+
+  if (totalWriteIndex == totalSize && totalSize < maxSize) {
+    WriteMagicNumber();
   }
 }
 
