@@ -43,11 +43,13 @@ from .const import (
     CMD_REFRESH,
     CMD_SWITCH,
     CMD_THERMOSTAT,
+    CMD_TV_REMOTE,
     CTS_CURRENT_TIME_UUID,
     DOMAIN,
     EVENT_PINETIME_COMMAND,
     HA_CMD_CHAR_UUID,
     HA_STATE_CHAR_UUID,
+    TV_REMOTE_COMMANDS,
     LIGHT_NAMES,
     SWITCH_NAMES,
     TEMP_DEFAULT_NAMES,
@@ -834,6 +836,34 @@ class PineTimeCoordinator:
         elif cmd_type == CMD_REFRESH:
             if time.monotonic() >= self._ignore_state_changes_until:
                 await self.async_sync_all_to_watch(force=False, screen_id=arg1)
+
+        elif cmd_type == CMD_TV_REMOTE and arg1 in TV_REMOTE_COMMANDS:
+            tv_cmd = TV_REMOTE_COMMANDS[arg1]
+            self.hass.bus.async_fire(
+                EVENT_PINETIME_COMMAND,
+                {
+                    "address": self.address,
+                    "type": "tv_remote",
+                    "command": tv_cmd,
+                    "code": arg1,
+                },
+            )
+            remote_ent = self.entry.options.get("remote_entity")
+            if remote_ent:
+                try:
+                    await self.hass.services.async_call(
+                        "remote",
+                        "send_command",
+                        {"entity_id": remote_ent, "command": tv_cmd},
+                        blocking=False,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Failed to send TV command %s to %s: %s",
+                        tv_cmd,
+                        remote_ent,
+                        err,
+                    )
 
     def _pull_states_from_linked_entities(self) -> None:
         """Read states from any linked Home Assistant entities into our state cache."""

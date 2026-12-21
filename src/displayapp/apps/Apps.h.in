@@ -48,6 +48,7 @@ namespace Pinetime {
       HaSwitches,
       HaThermostat,
       HaTemperatures,
+      HaTvRemote,
       HaBtRestart,
       PassKey,
       QuickSettings,
@@ -103,9 +104,9 @@ namespace Pinetime {
 #else
     using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps, Apps::Breathe>;
 #endif
-    using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel>;
+    using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel, Apps::HaBtRestart>;
     using HomeAssistantAppTypes =
-      TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::Weather, Apps::HaBtRestart>;
+      TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::Weather, Apps::HaTvRemote>;
 
     template <WatchFace... Ws>
     struct WatchFaceTypeList {

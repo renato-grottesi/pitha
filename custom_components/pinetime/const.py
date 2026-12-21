@@ -13,6 +13,21 @@ CMD_LIGHT = 0x01
 CMD_SWITCH = 0x02
 CMD_THERMOSTAT = 0x03
 CMD_REFRESH = 0x04
+CMD_TV_REMOTE = 0x05
+
+TV_REMOTE_COMMANDS = {
+    0: "VOLUME_UP",
+    1: "DPAD_UP",
+    2: "POWER",
+    3: "DPAD_LEFT",
+    4: "DPAD_CENTER",
+    5: "DPAD_RIGHT",
+    6: "VOLUME_DOWN",
+    7: "DPAD_DOWN",
+    8: "BACK",
+    9: "MUTE",
+    10: "HOME",
+}
 
 LIGHT_NAMES = ["Kitchen", "Living", "Outside", "Bedroom", "Office", "All"]
 SWITCH_NAMES = ["Heater", "Office", "Fridge", "Alarm", "AtHome", "Extra"]

@@ -184,6 +184,11 @@ class PineTimeOptionsFlow(OptionsFlow):
         else:
             schema_dict[vol.Optional("weather_location_name")] = str
 
+        # Android TV Remote entity (optional)
+        schema_dict[_opt_entity("remote_entity")] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["remote"], multiple=False)
+        )
+
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(schema_dict),

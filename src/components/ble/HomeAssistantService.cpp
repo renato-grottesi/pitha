@@ -428,6 +428,10 @@ void HomeAssistantService::NotifyScreenOpen(uint8_t screenId) {
   SendCommand(CommandType::RefreshRequest, screenId, 0, 0);
 }
 
+void HomeAssistantService::SendTvCommand(TvButton button) {
+  SendCommand(CommandType::TvRemote, static_cast<uint8_t>(button), 0, 0);
+}
+
 void HomeAssistantService::RestartBluetooth() {
   nimble.RestartBluetooth();
 }

@@ -190,33 +190,46 @@ void HomeAssistantLights::ShowDetailView(uint8_t groupIdx) {
 }
 
 void HomeAssistantLights::UpdateGridLabels() {
+  uint8_t visIdx = 0;
   for (uint8_t i = 0; i < Controllers::HomeAssistantService::NumLights; ++i) {
     const auto& lt = haService.GetLight(i);
+    const bool hidden = Controllers::HomeAssistantService::IsSlotHidden(lt.name);
+    lv_obj_set_hidden(groupBtns[i], hidden);
+    if (!hidden) {
+      const uint8_t col = visIdx % 2;
+      const uint8_t row = visIdx / 2;
+      lv_obj_set_pos(groupBtns[i], static_cast<lv_coord_t>(4 + col * 120), static_cast<lv_coord_t>(4 + row * 78));
+      ++visIdx;
+    }
+
     auto& cache = gridCache[i];
     if (cache.initialized && cache.brightness == lt.brightness && cache.colorTemp == lt.colorTemp &&
         std::strcmp(cache.name, lt.name) == 0) {
       continue;
     }
 
-    const bool isOn = (lt.brightness > 0);
-    const bool wasOn = (cache.brightness > 0);
-    if (!cache.initialized || isOn != wasOn) {
-      const lv_color_t bgCol = isOn ? LV_COLOR_MAKE(0x28, 0x32, 0x3C) : Colors::bgAlt;
-      lv_obj_set_style_local_bg_color(groupBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, bgCol);
-    }
-
-    if (!cache.initialized || isOn != wasOn || (isOn && cache.colorTemp != lt.colorTemp)) {
-      const lv_color_t txtCol = isOn ? ColorTempToLvColor(lt.colorTemp) : Colors::lightGray;
-      lv_obj_set_style_local_text_color(groupLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, txtCol);
-    }
-
-    if (!cache.initialized || isOn != wasOn || cache.brightness != lt.brightness || std::strcmp(cache.name, lt.name) != 0) {
-      if (isOn) {
-        lv_label_set_text_fmt(groupLabels[i], "%s\n%s %d%%", lt.name, Symbols::lightbulb, lt.brightness);
-      } else {
-        lv_label_set_text_fmt(groupLabels[i], "%s\n%s OFF", lt.name, Symbols::lightbulb);
+    if (!hidden) {
+      const bool needsStyle = !cache.initialized || Controllers::HomeAssistantService::IsSlotHidden(cache.name);
+      const bool isOn = (lt.brightness > 0);
+      const bool wasOn = (cache.brightness > 0);
+      if (needsStyle || isOn != wasOn) {
+        const lv_color_t bgCol = isOn ? LV_COLOR_MAKE(0x28, 0x32, 0x3C) : Colors::bgAlt;
+        lv_obj_set_style_local_bg_color(groupBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, bgCol);
       }
-      lv_obj_align(groupLabels[i], groupBtns[i], LV_ALIGN_CENTER, 0, 0);
+
+      if (needsStyle || isOn != wasOn || (isOn && cache.colorTemp != lt.colorTemp)) {
+        const lv_color_t txtCol = isOn ? ColorTempToLvColor(lt.colorTemp) : Colors::lightGray;
+        lv_obj_set_style_local_text_color(groupLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, txtCol);
+      }
+
+      if (needsStyle || isOn != wasOn || cache.brightness != lt.brightness || std::strcmp(cache.name, lt.name) != 0) {
+        if (isOn) {
+          lv_label_set_text_fmt(groupLabels[i], "%s\n%s %d%%", lt.name, Symbols::lightbulb, lt.brightness);
+        } else {
+          lv_label_set_text_fmt(groupLabels[i], "%s\n%s OFF", lt.name, Symbols::lightbulb);
+        }
+        lv_obj_align(groupLabels[i], groupBtns[i], LV_ALIGN_CENTER, 0, 0);
+      }
     }
 
     std::strncpy(cache.name, lt.name, sizeof(cache.name) - 1);

@@ -389,6 +389,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/HomeAssistantSwitches.cpp
         displayapp/screens/HomeAssistantThermostat.cpp
         displayapp/screens/HomeAssistantTemperatures.cpp
+        displayapp/screens/HomeAssistantTvRemote.cpp
         displayapp/screens/HomeAssistantBtRestart.cpp
         displayapp/screens/FirmwareValidation.cpp
         displayapp/screens/ApplicationList.cpp
@@ -940,9 +941,6 @@ target_compile_options(lvgl PRIVATE
 
 set_source_files_properties(
         displayapp/screens/Breakout.cpp
-        displayapp/screens/GameMenu.cpp
-        displayapp/screens/Yahtzee.cpp
-        displayapp/screens/Breathe.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
         displayapp/screens/WatchFaceLava.cpp

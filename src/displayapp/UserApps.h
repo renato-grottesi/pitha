@@ -18,6 +18,7 @@
 #include "displayapp/screens/HomeAssistantSwitches.h"
 #include "displayapp/screens/HomeAssistantTemperatures.h"
 #include "displayapp/screens/HomeAssistantThermostat.h"
+#include "displayapp/screens/HomeAssistantTvRemote.h"
 #include "displayapp/screens/HomeAssistantBtRestart.h"
 #include "displayapp/screens/Metronome.h"
 #include "displayapp/screens/Paddle.h"
@@ -131,6 +132,20 @@ namespace Pinetime {
 
       static Screens::Screen* Create(AppControllers& controllers) {
         return new Screens::HomeAssistantTemperatures(*controllers.haService);
+      }
+
+      static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
+        return true;
+      }
+    };
+
+    template <>
+    struct AppTraits<Apps::HaTvRemote> {
+      static constexpr Apps app = Apps::HaTvRemote;
+      static constexpr const char* icon = "TV";
+
+      static Screens::Screen* Create(AppControllers& controllers) {
+        return new Screens::HomeAssistantTvRemote(*controllers.haService, controllers.motorController);
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {

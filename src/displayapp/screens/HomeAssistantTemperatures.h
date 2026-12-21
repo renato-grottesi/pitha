@@ -28,6 +28,7 @@ namespace Pinetime {
         };
 
         Controllers::HomeAssistantService& haService;
+        std::array<lv_obj_t*, Controllers::HomeAssistantService::NumTemps> rowBgs {};
         std::array<lv_obj_t*, Controllers::HomeAssistantService::NumTemps> nameLabels {};
         std::array<lv_obj_t*, Controllers::HomeAssistantService::NumTemps> valLabels {};
         std::array<TempSlotCache, Controllers::HomeAssistantService::NumTemps> tempCache {};

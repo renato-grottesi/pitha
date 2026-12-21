@@ -26,6 +26,21 @@ namespace Pinetime {
         Switch = 0x02,
         Thermostat = 0x03,
         RefreshRequest = 0x04,
+        TvRemote = 0x05,
+      };
+
+      enum class TvButton : uint8_t {
+        VolUp = 0,
+        ArrowUp = 1,
+        Power = 2,
+        ArrowLeft = 3,
+        Select = 4,
+        ArrowRight = 5,
+        VolDown = 6,
+        ArrowDown = 7,
+        Back = 8,
+        Mute = 9,
+        Home = 10,
       };
 
       struct LightState {
@@ -81,7 +96,16 @@ namespace Pinetime {
         return tempSensors[index % NumTemps];
       }
 
+      static bool IsSlotHidden(const char* name) {
+        if (name == nullptr || name[0] == '\0') {
+          return true;
+        }
+        return (name[0] == 'N' || name[0] == 'n') && (name[1] == 'O' || name[1] == 'o') && (name[2] == 'N' || name[2] == 'n') &&
+               (name[3] == 'E' || name[3] == 'e') && name[4] == '\0';
+      }
+
       void NotifyScreenOpen(uint8_t screenId);
+      void SendTvCommand(TvButton button);
       void RestartBluetooth();
       bool IsBleConnected() const;
 
