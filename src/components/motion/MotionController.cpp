@@ -67,12 +67,22 @@ void MotionController::Update(int16_t x, int16_t y, int16_t z, uint32_t rawSteps
   lastTime = time;
   time = xTaskGetTickCount();
 
+  const int16_t prevX = xHistory[0];
+  const int16_t prevY = yHistory[0];
+  const int16_t prevZ = zHistory[0];
+
   xHistory++;
   xHistory[0] = x;
   yHistory++;
   yHistory[0] = y;
   zHistory++;
   zHistory[0] = z;
+
+  // Accumulate above-noise motion energy (10 Hz) for Lucid/sleep stillness & wake detection.
+  const uint32_t diff = static_cast<uint32_t>(std::abs(x - prevX) + std::abs(y - prevY) + std::abs(z - prevZ));
+  if (diff > 48U && sleepMotionExcess < 0xFFFFFF00U) {
+    sleepMotionExcess += (diff - 48U);
+  }
 
   // Update accumulated speed
   // Currently polling at 10Hz, if this ever goes faster scalar and EMA might need adjusting

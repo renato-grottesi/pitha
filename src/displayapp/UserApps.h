@@ -6,6 +6,7 @@
 #include "displayapp/screens/Alarm.h"
 #include "displayapp/screens/Breakout.h"
 #include "displayapp/screens/Breathe.h"
+#include "displayapp/screens/Lucid.h"
 #include "displayapp/screens/BubbleLevel.h"
 #include "displayapp/screens/Calculator.h"
 #include "displayapp/screens/CookingTimer.h"

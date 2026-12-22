@@ -54,6 +54,16 @@ namespace Pinetime {
         return currentTripSteps;
       }
 
+      uint32_t TakeSleepMotion() {
+        const uint32_t v = sleepMotionExcess;
+        sleepMotionExcess = 0;
+        return v;
+      }
+
+      uint32_t PeekSleepMotion() const {
+        return sleepMotionExcess;
+      }
+
       bool ShouldRaiseWake() const;
       bool ShouldLowerSleep() const;
 
@@ -79,6 +89,7 @@ namespace Pinetime {
       Utility::CircularBuffer<uint32_t, stepHistorySize> nbSteps = {0};
       uint32_t stepOffset = 0;
       uint32_t currentTripSteps = 0;
+      uint32_t sleepMotionExcess = 0;
 
       void SetSteps(Days day, uint32_t steps) {
         nbSteps[static_cast<std::underlying_type_t<Days>>(day)] = steps;

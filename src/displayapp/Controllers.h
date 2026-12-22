@@ -27,6 +27,7 @@ namespace Pinetime {
     class PomodoroController;
     class CookingTimerController;
     class BreatheController;
+    class LucidController;
     class MusicService;
     class NavigationService;
     class HomeAssistantService;
@@ -55,6 +56,7 @@ namespace Pinetime {
       Pinetime::Controllers::PomodoroController& pomodoroController;
       Pinetime::Controllers::CookingTimerController& cookingTimerController;
       Pinetime::Controllers::BreatheController& breatheController;
+      Pinetime::Controllers::LucidController* lucidController;
       Pinetime::System::SystemTask* systemTask;
       Pinetime::Applications::DisplayApp* displayApp;
       Pinetime::Components::LittleVgl& lvgl;

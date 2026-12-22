@@ -397,6 +397,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Twos.cpp
         displayapp/screens/HeartRate.cpp
         displayapp/screens/Breathe.cpp
+        displayapp/screens/Lucid.cpp
         displayapp/screens/FlashLight.cpp
         displayapp/screens/List.cpp
         displayapp/screens/CheckboxList.cpp
@@ -494,6 +495,7 @@ list(APPEND SOURCE_FILES
         components/pomodoro/PomodoroController.cpp
         components/cookingtimer/CookingTimerController.cpp
         components/breathe/BreatheController.cpp
+        components/lucid/LucidController.cpp
         components/stopwatch/StopWatchController.cpp
         components/alarm/AlarmController.cpp
         components/fs/FS.cpp

@@ -34,6 +34,7 @@
 #include "displayapp/screens/Pomodoro.h"
 #include "displayapp/screens/CookingTimer.h"
 #include "displayapp/screens/Breathe.h"
+#include "displayapp/screens/Lucid.h"
 
 #include "drivers/Cst816s.h"
 #include "drivers/St7789.h"
@@ -93,6 +94,11 @@ namespace {
     auto* dispApp = static_cast<DisplayApp*>(pvTimerGetTimerID(xTimer));
     dispApp->PushMessage(Display::Messages::BreatheTimerDone);
   }
+
+  void LucidTimerCallback(TimerHandle_t xTimer) {
+    auto* dispApp = static_cast<DisplayApp*>(pvTimerGetTimerID(xTimer));
+    dispApp->PushMessage(Display::Messages::LucidTimerDone);
+  }
 }
 
 DisplayApp::DisplayApp(Drivers::St7789& lcd,
@@ -134,6 +140,14 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
     pomodoroController(this, PomodoroTimerCallback),
     cookingTimerController(this, CookingTimerCallback),
     breatheController(this, BreatheTimerCallback, heartRateController, dateTimeController, filesystem),
+    lucidController(this,
+                    LucidTimerCallback,
+                    heartRateController,
+                    breatheController,
+                    motionController,
+                    dateTimeController,
+                    settingsController,
+                    filesystem),
     controllers {batteryController,
                  bleController,
                  dateTimeController,
@@ -151,6 +165,7 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
                  pomodoroController,
                  cookingTimerController,
                  breatheController,
+                 &lucidController,
                  nullptr,
                  this,
                  lvgl,
@@ -193,6 +208,10 @@ void DisplayApp::Init() {
   ApplyBrightness();
   lvgl.Init();
   breatheController.Init();
+  lucidController.Init();
+  if (lucidController.IsSleeping()) {
+    motorController.SetUiHapticsEnabled(false);
+  }
 }
 
 TickType_t DisplayApp::CalculateSleepTime() {
@@ -417,7 +436,8 @@ void DisplayApp::Refresh() {
         sleepEntryTick = xTaskGetTickCount();
         canReturnToClockOnWake =
           (currentApp != Apps::Clock && currentApp != Apps::FirmwareUpdate && currentApp != Apps::Error && currentApp != Apps::PassKey &&
-           !(currentApp == Apps::Breathe && (breatheController.IsRunning() || breatheController.HasSummary())));
+           !(currentApp == Apps::Breathe && (breatheController.IsRunning() || breatheController.HasSummary())) &&
+           !(currentApp == Apps::Lucid && lucidController.HasActivePrompt()));
         if (msg == Messages::GoToAOD) {
           lcd.LowPowerOn();
           // Record idle entry time
@@ -447,6 +467,7 @@ void DisplayApp::Refresh() {
           lcd.Wakeup();
         }
         breatheController.FlushPendingSave();
+        lucidController.FlushPendingSave();
         if (canReturnToClockOnWake && (xTaskGetTickCount() - sleepEntryTick) >= pdMS_TO_TICKS(60000)) {
           LoadScreen(Apps::Clock, DisplayApp::FullRefreshDirections::None);
           appStackDirections.Reset();
@@ -520,6 +541,23 @@ void DisplayApp::Refresh() {
       case Messages::BreatheTimerDone: {
         const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
         breatheController.OnTimerDone(motorController, canAccessFlash);
+        break;
+      }
+      case Messages::LucidTimerDone: {
+        const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
+        const auto prompt = lucidController.OnTimerDone(motorController, canAccessFlash);
+        if (prompt == Controllers::LucidController::Prompt::RealityCheck || prompt == Controllers::LucidController::Prompt::AwakeCheck) {
+          canReturnToClockOnWake = false;
+          if (state != States::Running) {
+            PushMessageToSystemTask(System::Messages::GoToRunning);
+          }
+          lv_disp_trig_activity(nullptr);
+          if (currentApp != Apps::Lucid) {
+            LoadNewScreen(Apps::Lucid, DisplayApp::FullRefreshDirections::Up);
+          } else {
+            static_cast<Screens::Lucid*>(currentScreen.get())->SyncFromPrompt();
+          }
+        }
         break;
       }
       case Messages::AlarmTriggered:
