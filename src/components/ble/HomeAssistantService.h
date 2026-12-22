@@ -56,8 +56,8 @@ namespace Pinetime {
       };
 
       struct TempSensor {
-        char name[9];
         int16_t tempX10; // in 0.1 C units (e.g. 215 = 21.5 C)
+        char name[9];
         bool valid;
       };
 
@@ -167,12 +167,12 @@ namespace Pinetime {
       bool thermostatHasCurrent = false;
 
       std::array<TempSensor, NumTemps> tempSensors {{
-        {"Kitchen", 0, false},
-        {"Living", 0, false},
-        {"Bedroom", 0, false},
-        {"Office", 0, false},
-        {"Outside", 0, false},
-        {"Extra", 0, false},
+        {0, "Kitchen", false},
+        {0, "Living", false},
+        {0, "Bedroom", false},
+        {0, "Office", false},
+        {0, "Outside", false},
+        {0, "Extra", false},
       }};
 
       uint16_t cmdSeq = 0;

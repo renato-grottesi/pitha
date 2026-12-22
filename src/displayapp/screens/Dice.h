@@ -51,7 +51,7 @@ namespace Pinetime {
     template <>
     struct AppTraits<Apps::Dice> {
       static constexpr Apps app = Apps::Dice;
-      static constexpr const char* icon = Screens::Symbols::dice;
+      static constexpr const char* icon = Screens::Symbols::diceD20;
 
       static Screens::Screen* Create(AppControllers& controllers) {
         return new Screens::Dice(controllers.motionController, controllers.motorController, controllers.settingsController);

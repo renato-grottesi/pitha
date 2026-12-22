@@ -26,6 +26,7 @@ namespace Pinetime {
       static constexpr size_t stepHistorySize = 2; // Store this many day's step counter
 
       void AdvanceDay();
+      void RestoreSteps(uint32_t today, uint32_t yesterday);
 
       void Update(int16_t x, int16_t y, int16_t z, uint32_t nbSteps);
 
@@ -76,6 +77,7 @@ namespace Pinetime {
 
     private:
       Utility::CircularBuffer<uint32_t, stepHistorySize> nbSteps = {0};
+      uint32_t stepOffset = 0;
       uint32_t currentTripSteps = 0;
 
       void SetSteps(Days day, uint32_t steps) {

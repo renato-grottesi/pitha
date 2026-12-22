@@ -439,14 +439,14 @@ list(APPEND SOURCE_FILES
 
         ## Watch faces
         displayapp/screens/WatchFaceAnalog.cpp
-        displayapp/screens/WatchFaceDigital.cpp
+        #displayapp/screens/WatchFaceDigital.cpp
         displayapp/screens/WatchFaceInfineat.cpp
         displayapp/screens/WatchFaceTerminal.cpp
         displayapp/screens/WatchFacePineTimeStyle.cpp
         displayapp/screens/WatchFaceCasioStyleG7710.cpp
         displayapp/screens/WatchFaceNumerals.cpp
         displayapp/screens/WatchFacePrideFlag.cpp
-        displayapp/screens/WatchFaceLegend.cpp
+        #displayapp/screens/WatchFaceLegend.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
         displayapp/screens/WatchFaceLava.cpp
@@ -817,7 +817,7 @@ link_directories(
 set(COMMON_FLAGS -MP -MD -mthumb -mabi=aapcs -ftree-vrp -ffunction-sections -fdata-sections -fno-strict-aliasing -fno-builtin -fshort-enums -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16 -fstack-usage -fno-exceptions -fno-non-call-exceptions --specs=nano.specs)
 set(WARNING_FLAGS -Wall -Wextra -Warray-bounds=2 -Wformat=2 -Wformat-overflow=2 -Wformat-truncation=2 -Wformat-nonliteral -Wno-missing-field-initializers -Wno-unknown-pragmas -Wno-expansion-to-defined -Wreturn-type -Werror=return-type -Werror)
 set(DEBUG_FLAGS -Og -g3)
-set(RELEASE_FLAGS -Os)
+set(RELEASE_FLAGS -Os $<$<NOT:$<COMPILE_LANGUAGE:ASM>>:-flto=auto>)
 set(CXX_FLAGS -fno-rtti)
 set(ASM_FLAGS -x assembler-with-cpp)
 add_definitions(-DCONFIG_GPIO_AS_PINRESET)
@@ -831,7 +831,7 @@ add_definitions(-DMYNEWT_VAL_BLE_LL_RFMGMT_ENABLE_TIME=1500)
 add_definitions(-DLFS_CONFIG=libs/lfs_config.h)
 
 # _sbrk is purposefully not implemented so that builds fail when it is used
-add_link_options(-Wl,-wrap=malloc -Wl,-wrap=free -Wl,-wrap=calloc -Wl,-wrap=realloc -Wl,-wrap=_malloc_r -Wl,-wrap=_sbrk)
+add_link_options($<$<CONFIG:RELEASE>:-Os> $<$<CONFIG:RELEASE>:-flto=auto> -Wl,-wrap=malloc -Wl,-wrap=free -Wl,-wrap=calloc -Wl,-wrap=realloc -Wl,-wrap=_malloc_r -Wl,-wrap=_sbrk)
 
 # Note: Only use this for debugging
 # Derive the low frequency clock from the main clock (SYNT)
@@ -948,6 +948,15 @@ set_source_files_properties(
         libs/lvgl/src/lv_draw/lv_draw_line.c
         libs/lvgl/src/lv_draw/lv_draw_rect.c
         PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:RELEASE>:-O2>"
+)
+
+# Keep FreeRTOS naked asm / context-switch handlers out of LTO partitions so
+# Thumb-2 literal pool offsets stay strictly within range.
+set_source_files_properties(
+        FreeRTOS/port.c
+        FreeRTOS/port_cmsis.c
+        FreeRTOS/port_cmsis_systick.c
+        PROPERTIES COMPILE_OPTIONS "-fno-lto"
 )
 
 # LITTLEFS_SRC

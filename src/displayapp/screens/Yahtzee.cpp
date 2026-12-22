@@ -1,4 +1,5 @@
 #include "displayapp/screens/Yahtzee.h"
+#include "displayapp/screens/GameMenu.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -16,19 +17,23 @@ namespace {
   constexpr uint32_t kSaveMagic = 0x595A5431u; // "YZT1"
   constexpr uint8_t kSaveVersion = 1;
 
-  // Bento Dark palette (matches AtAGlance)
-  constexpr lv_color_t kColorBg = LV_COLOR_MAKE(0x04, 0x05, 0x08);
-  constexpr lv_color_t kColorPanel = LV_COLOR_MAKE(0x1A, 0x1D, 0x24);
-  constexpr lv_color_t kColorPanelBorder = LV_COLOR_MAKE(0x2E, 0x34, 0x40);
+  // Reuse shared Bento Dark palette & helpers from GameMenu to save Flash
+  using GameMenu::DrawFilledRect;
+  using GameMenu::DrawOutlineRect;
+  using GameMenu::DrawTextCenter;
+  using GameMenu::kColorAmber;
+  using GameMenu::kColorBg;
+  using GameMenu::kColorCyan;
+  using GameMenu::kColorDim;
+  using GameMenu::kColorGreen;
+  using GameMenu::kColorGreenBg;
+  using GameMenu::kColorMuted;
+  using GameMenu::kColorPanel;
+  using GameMenu::kColorWhite;
+  using GameMenu::PointInArea;
+  constexpr lv_color_t kColorPanelBorder = GameMenu::kColorBorder;
   constexpr lv_color_t kColorRowAlt = LV_COLOR_MAKE(0x12, 0x15, 0x1B);
-  constexpr lv_color_t kColorWhite = LV_COLOR_MAKE(0xF8, 0xF9, 0xFA);
-  constexpr lv_color_t kColorMuted = LV_COLOR_MAKE(0x8B, 0x94, 0x9E);
-  constexpr lv_color_t kColorDim = LV_COLOR_MAKE(0x45, 0x4D, 0x59);
-  constexpr lv_color_t kColorCyan = LV_COLOR_MAKE(0x52, 0xD1, 0xFF);
-  constexpr lv_color_t kColorAmber = LV_COLOR_MAKE(0xFF, 0xA7, 0x26);
   constexpr lv_color_t kColorGold = LV_COLOR_MAKE(0xFF, 0xD1, 0x66);
-  constexpr lv_color_t kColorGreen = LV_COLOR_MAKE(0x2E, 0xE0, 0x76);
-  constexpr lv_color_t kColorGreenBg = LV_COLOR_MAKE(0x10, 0x2C, 0x1E);
   constexpr lv_color_t kColorPreviewBg = LV_COLOR_MAKE(0x14, 0x29, 0x38);
   constexpr lv_color_t kColorBestBg = LV_COLOR_MAKE(0x11, 0x30, 0x22);
   constexpr lv_color_t kColorArmedBg = LV_COLOR_MAKE(0x33, 0x25, 0x06);
@@ -68,20 +73,6 @@ namespace {
     {{27, 23}, {73, 23}, {27, 50}, {73, 50}, {27, 77}, {73, 77}},
   };
   constexpr uint8_t kPipCounts[6] = {1, 2, 3, 4, 5, 6};
-
-  uint32_t ComputeChecksum(const void* data, size_t len) {
-    const auto* bytes = static_cast<const uint8_t*>(data);
-    uint32_t h = 2166136261u;
-    for (size_t i = 0; i < len; ++i) {
-      h ^= bytes[i];
-      h *= 16777619u;
-    }
-    return h;
-  }
-
-  bool PointInArea(const lv_area_t& a, lv_coord_t x, lv_coord_t y) {
-    return x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2;
-  }
 
   lv_area_t AiButtonArea(uint8_t idx) {
     constexpr lv_coord_t gap = 6;
@@ -256,40 +247,6 @@ namespace {
     return best;
   }
 
-  void DrawFilledRect(const lv_area_t& area,
-                      const lv_area_t* clipArea,
-                      lv_color_t bgColor,
-                      lv_coord_t radius,
-                      lv_coord_t borderWidth = 0,
-                      lv_color_t borderColor = LV_COLOR_BLACK) {
-    lv_draw_rect_dsc_t dsc;
-    lv_draw_rect_dsc_init(&dsc);
-    dsc.bg_color = bgColor;
-    dsc.bg_opa = LV_OPA_COVER;
-    dsc.radius = radius;
-    dsc.border_width = borderWidth;
-    if (borderWidth > 0) {
-      dsc.border_color = borderColor;
-      dsc.border_opa = LV_OPA_COVER;
-    }
-    lv_draw_rect(&area, clipArea, &dsc);
-  }
-
-  void DrawOutlineRect(const lv_area_t& area,
-                       const lv_area_t* clipArea,
-                       lv_color_t borderColor,
-                       lv_coord_t radius,
-                       lv_coord_t borderWidth) {
-    lv_draw_rect_dsc_t dsc;
-    lv_draw_rect_dsc_init(&dsc);
-    dsc.bg_opa = LV_OPA_TRANSP;
-    dsc.radius = radius;
-    dsc.border_width = borderWidth;
-    dsc.border_color = borderColor;
-    dsc.border_opa = LV_OPA_COVER;
-    lv_draw_rect(&area, clipArea, &dsc);
-  }
-
   void DrawCircle(lv_coord_t cx, lv_coord_t cy, lv_coord_t r, const lv_area_t* clipArea, lv_color_t color, bool filled = true) {
     const lv_area_t a = {static_cast<lv_coord_t>(cx - r),
                          static_cast<lv_coord_t>(cy - r),
@@ -340,16 +297,6 @@ namespace {
                      const char* txt) {
     const lv_coord_t w = MeasureTextWidth(txt, font);
     DrawTextLeft(static_cast<lv_coord_t>(rx - w), y1, y2, clipArea, font, color, txt);
-  }
-
-  void DrawTextCenter(const lv_area_t& box,
-                      const lv_area_t* clipArea,
-                      const lv_font_t* font,
-                      lv_color_t color,
-                      const char* txt) {
-    const lv_coord_t w = MeasureTextWidth(txt, font);
-    const lv_coord_t x = static_cast<lv_coord_t>(box.x1 + (box.x2 - box.x1 + 1 - w) / 2);
-    DrawTextLeft(x, box.y1, box.y2, clipArea, font, color, txt);
   }
 
   void DrawDie(const lv_area_t& box, uint8_t value, bool locked, bool mini, const lv_area_t* clipArea) {
@@ -712,18 +659,15 @@ Yahtzee::~Yahtzee() {
 }
 
 void Yahtzee::LoadSave() {
-  lfs_file_t file;
-  if (filesystem.FileOpen(&file, kSavePath, LFS_O_RDONLY) != LFS_ERR_OK) {
-    return;
-  }
   SaveData data {};
-  const int n = filesystem.FileRead(&file, reinterpret_cast<uint8_t*>(&data), sizeof(data));
-  filesystem.FileClose(&file);
-
-  if (n != static_cast<int>(sizeof(data)) || data.magic != kSaveMagic || data.version != kSaveVersion) {
+  if (!GameMenu::LoadFile(filesystem, kSavePath, &data, sizeof(data))) {
     return;
   }
-  const uint32_t expect = ComputeChecksum(&data, offsetof(SaveData, checksum));
+
+  if (data.magic != kSaveMagic || data.version != kSaveVersion) {
+    return;
+  }
+  const uint32_t expect = GameMenu::Checksum(&data, offsetof(SaveData, checksum));
   if (data.checksum != expect || data.aiLevel > 2 || data.round > NumRounds || data.turn > 1 || data.rollsLeft > MaxRolls) {
     return;
   }
@@ -772,14 +716,9 @@ void Yahtzee::WriteSave() {
   std::memcpy(data.scores, scores, sizeof(scores));
   std::memcpy(data.yahtzeeBonus, yahtzeeBonus, sizeof(yahtzeeBonus));
   std::memcpy(data.highScore, highScore, sizeof(highScore));
-  data.checksum = ComputeChecksum(&data, offsetof(SaveData, checksum));
+  data.checksum = GameMenu::Checksum(&data, offsetof(SaveData, checksum));
 
-  lfs_file_t file;
-  if (filesystem.FileOpen(&file, kSavePath, LFS_O_RDWR | LFS_O_CREAT | LFS_O_TRUNC) != LFS_ERR_OK) {
-    return;
-  }
-  filesystem.FileWrite(&file, reinterpret_cast<const uint8_t*>(&data), sizeof(data));
-  filesystem.FileClose(&file);
+  GameMenu::SaveFile(filesystem, kSavePath, &data, sizeof(data));
   saveDirty = false;
 }
 
@@ -1281,10 +1220,8 @@ lv_design_res_t Yahtzee::OnDesign(const lv_area_t* clipArea, lv_design_mode_t mo
       DrawDice(clipArea);
       break;
     case Page::Upper:
-      DrawUpper(clipArea);
-      break;
     case Page::Lower:
-      DrawLower(clipArea);
+      DrawScorePage(clipArea, currentPage == Page::Upper);
       break;
     case Page::GameOver:
       DrawGameOver(clipArea);
@@ -1395,130 +1332,40 @@ void Yahtzee::DrawDice(const lv_area_t* clipArea) {
   DrawPageDots(0, clipArea);
 }
 
-void Yahtzee::DrawUpper(const lv_area_t* clipArea) {
+void Yahtzee::DrawScorePage(const lv_area_t* clipArea, bool upper) {
   DrawFilledRect({0, 0, 239, 25}, clipArea, kColorPanel, 0);
   DrawFilledRect({0, 26, 239, 26}, clipArea, kColorPanelBorder, 0);
   char hdr[16];
-  std::snprintf(hdr, sizeof(hdr), "UPPER  R%u", static_cast<unsigned>(round + 1));
+  std::snprintf(hdr, sizeof(hdr), "%s  R%u", upper ? "UPPER" : "LOWER", static_cast<unsigned>(round + 1));
   DrawTextLeft(8, 0, 25, clipArea, &jetbrains_mono_14, kColorCyan, hdr);
   DrawTextRight(174, 0, 25, clipArea, &jetbrains_mono_14, kColorCyan, "YOU");
   DrawTextRight(230, 0, 25, clipArea, &jetbrains_mono_14, kColorAmber, "AI");
 
+  const uint8_t startCat = upper ? 0 : NumUpper;
+  const uint8_t count = upper ? NumUpper : static_cast<uint8_t>(NumCategories - NumUpper);
+  const lv_coord_t y0 = upper ? 30 : 29;
+  const lv_coord_t rh = upper ? 25 : 23;
+  const lv_coord_t boxH = upper ? 22 : 20;
+
   int8_t bestCat = -1;
   uint8_t bestVal = 0;
   if (turn == 0 && hasRolled) {
-    for (uint8_t i = 0; i < NumUpper; ++i) {
-      if (scores[0][i] < 0) {
-        const uint8_t s = ScoreCategory(dice, i, scores[0]);
+    for (uint8_t idx = 0; idx < count; ++idx) {
+      const uint8_t cat = static_cast<uint8_t>(startCat + idx);
+      if (scores[0][cat] < 0) {
+        const uint8_t s = ScoreCategory(dice, cat, scores[0]);
         if (s > bestVal) {
           bestVal = s;
-          bestCat = static_cast<int8_t>(i);
+          bestCat = static_cast<int8_t>(cat);
         }
       }
     }
   }
 
-  for (uint8_t i = 0; i < NumUpper; ++i) {
-    const lv_coord_t y1 = static_cast<lv_coord_t>(30 + i * 25);
-    const lv_coord_t y2 = static_cast<lv_coord_t>(y1 + 22);
-    const bool open = (scores[0][i] < 0);
-    const bool showPreview = open && (turn == 0 && hasRolled);
-    const bool isArmed = (armedCategory == static_cast<int8_t>(i));
-    const bool isBest = (bestCat == static_cast<int8_t>(i) && bestVal > 0);
-
-    if (isArmed) {
-      DrawFilledRect({6, y1, 234, y2}, clipArea, kColorArmedBg, 5, 1, kColorAmber);
-    } else if (showPreview) {
-      DrawFilledRect({6, y1, 234, y2}, clipArea, isBest ? kColorBestBg : kColorPreviewBg, 5, isBest ? 1 : 0, kColorGreen);
-    } else if ((i % 2) == 1) {
-      DrawFilledRect({6, y1, 234, y2}, clipArea, kColorRowAlt, 4);
-    }
-
-    const lv_area_t chip = {10, static_cast<lv_coord_t>(y1 + 3), 27, static_cast<lv_coord_t>(y2 - 3)};
-    DrawFilledRect(chip, clipArea, isArmed ? kColorAmber : (isBest ? kColorGreen : kColorPanel), 3, 1, kColorPanelBorder);
-    char num[2] {static_cast<char>('1' + i), '\0'};
-    DrawTextCenter(chip, clipArea, &jetbrains_mono_14, (isArmed || isBest) ? kColorBg : kColorWhite, num);
-
-    DrawTextLeft(34, y1, y2, clipArea, &jetbrains_mono_14, isArmed ? kColorAmber : (isBest ? kColorGreen : kColorWhite), kUpperNames[i]);
-
-    char yTxt[10];
-    if (showPreview) {
-      const uint8_t pv = ScoreCategory(dice, i, scores[0]);
-      std::snprintf(yTxt, sizeof(yTxt), isArmed ? "[%u]" : (isBest ? "+%u" : "%u"), static_cast<unsigned>(pv));
-      DrawTextRight(174, y1, y2, clipArea, &jetbrains_mono_14, isArmed ? kColorAmber : (isBest ? kColorGreen : kColorCyan), yTxt);
-    } else if (scores[0][i] >= 0) {
-      std::snprintf(yTxt, sizeof(yTxt), "%d", static_cast<int>(scores[0][i]));
-      DrawTextRight(174, y1, y2, clipArea, &jetbrains_mono_14, kColorCyan, yTxt);
-    } else {
-      DrawTextRight(174, y1, y2, clipArea, &jetbrains_mono_14, kColorDim, "-");
-    }
-
-    char aTxt[8];
-    if (scores[1][i] >= 0) {
-      std::snprintf(aTxt, sizeof(aTxt), "%d", static_cast<int>(scores[1][i]));
-      DrawTextRight(230, y1, y2, clipArea, &jetbrains_mono_14, kColorAmber, aTxt);
-    } else {
-      DrawTextRight(230, y1, y2, clipArea, &jetbrains_mono_14, kColorDim, "-");
-    }
-  }
-
-  DrawFilledRect({6, 183, 234, 217}, clipArea, kColorPanel, 6, 1, kColorPanelBorder);
-  const uint16_t u0 = UpperSum(0);
-  const uint16_t u1 = UpperSum(1);
-  char b0[8], b1[8], s0[8], s1[8];
-  if (u0 >= 63) {
-    std::strncpy(b0, "+35", sizeof(b0));
-  } else {
-    std::snprintf(b0, sizeof(b0), "%u/63", static_cast<unsigned>(u0));
-  }
-  if (u1 >= 63) {
-    std::strncpy(b1, "+35", sizeof(b1));
-  } else {
-    std::snprintf(b1, sizeof(b1), "%u/63", static_cast<unsigned>(u1));
-  }
-  std::snprintf(s0, sizeof(s0), "%u", static_cast<unsigned>(u0 + UpperBonus(0)));
-  std::snprintf(s1, sizeof(s1), "%u", static_cast<unsigned>(u1 + UpperBonus(1)));
-
-  DrawTextLeft(12, 184, 199, clipArea, &jetbrains_mono_14, kColorMuted, "BONUS +35");
-  DrawTextRight(174, 184, 199, clipArea, &jetbrains_mono_14, (u0 >= 63) ? kColorGreen : kColorMuted, b0);
-  DrawTextRight(228, 184, 199, clipArea, &jetbrains_mono_14, (u1 >= 63) ? kColorGreen : kColorMuted, b1);
-
-  DrawTextLeft(12, 200, 215, clipArea, &jetbrains_mono_14, kColorWhite, "UPPER SUM");
-  DrawTextRight(174, 200, 215, clipArea, &jetbrains_mono_14, kColorCyan, s0);
-  DrawTextRight(228, 200, 215, clipArea, &jetbrains_mono_14, kColorAmber, s1);
-
-  DrawTextLeft(10, 218, 238, clipArea, &jetbrains_mono_14, kColorDim, "< D");
-  DrawTextRight(230, 218, 238, clipArea, &jetbrains_mono_14, kColorDim, "L >");
-  DrawPageDots(1, clipArea);
-}
-
-void Yahtzee::DrawLower(const lv_area_t* clipArea) {
-  DrawFilledRect({0, 0, 239, 25}, clipArea, kColorPanel, 0);
-  DrawFilledRect({0, 26, 239, 26}, clipArea, kColorPanelBorder, 0);
-  char hdr[16];
-  std::snprintf(hdr, sizeof(hdr), "LOWER  R%u", static_cast<unsigned>(round + 1));
-  DrawTextLeft(8, 0, 25, clipArea, &jetbrains_mono_14, kColorCyan, hdr);
-  DrawTextRight(174, 0, 25, clipArea, &jetbrains_mono_14, kColorCyan, "YOU");
-  DrawTextRight(230, 0, 25, clipArea, &jetbrains_mono_14, kColorAmber, "AI");
-
-  int8_t bestCat = -1;
-  uint8_t bestVal = 0;
-  if (turn == 0 && hasRolled) {
-    for (uint8_t i = NumUpper; i < NumCategories; ++i) {
-      if (scores[0][i] < 0) {
-        const uint8_t s = ScoreCategory(dice, i, scores[0]);
-        if (s > bestVal) {
-          bestVal = s;
-          bestCat = static_cast<int8_t>(i);
-        }
-      }
-    }
-  }
-
-  for (uint8_t idx = 0; idx < NumCategories - NumUpper; ++idx) {
-    const uint8_t cat = static_cast<uint8_t>(NumUpper + idx);
-    const lv_coord_t y1 = static_cast<lv_coord_t>(29 + idx * 23);
-    const lv_coord_t y2 = static_cast<lv_coord_t>(y1 + 20);
+  for (uint8_t idx = 0; idx < count; ++idx) {
+    const uint8_t cat = static_cast<uint8_t>(startCat + idx);
+    const lv_coord_t y1 = static_cast<lv_coord_t>(y0 + idx * rh);
+    const lv_coord_t y2 = static_cast<lv_coord_t>(y1 + boxH);
     const bool open = (scores[0][cat] < 0);
     const bool showPreview = open && (turn == 0 && hasRolled);
     const bool isArmed = (armedCategory == static_cast<int8_t>(cat));
@@ -1532,40 +1379,81 @@ void Yahtzee::DrawLower(const lv_area_t* clipArea) {
       DrawFilledRect({6, y1, 234, y2}, clipArea, kColorRowAlt, 4);
     }
 
-    DrawTextLeft(12, y1, y2, clipArea, &jetbrains_mono_14, isArmed ? kColorAmber : (isBest ? kColorGreen : kColorWhite), kLowerNames[idx]);
+    if (upper) {
+      const lv_area_t chip = {10, static_cast<lv_coord_t>(y1 + 3), 27, static_cast<lv_coord_t>(y2 - 3)};
+      DrawFilledRect(chip, clipArea, isArmed ? kColorAmber : (isBest ? kColorGreen : kColorPanel), 3, 1, kColorPanelBorder);
+      char num[2] {static_cast<char>('1' + idx), '\0'};
+      DrawTextCenter(chip, clipArea, &jetbrains_mono_14, (isArmed || isBest) ? kColorBg : kColorWhite, num);
+    }
 
-    char yTxt[10];
+    DrawTextLeft(upper ? 34 : 12,
+                 y1,
+                 y2,
+                 clipArea,
+                 &jetbrains_mono_14,
+                 isArmed ? kColorAmber : (isBest ? kColorGreen : kColorWhite),
+                 upper ? kUpperNames[idx] : kLowerNames[idx]);
+
+    char txt[10];
+    lv_color_t yCol = kColorDim;
+    const char* yPtr = "-";
     if (showPreview) {
       const uint8_t pv = ScoreCategory(dice, cat, scores[0]);
-      std::snprintf(yTxt, sizeof(yTxt), isArmed ? "[%u]" : (isBest ? "+%u" : "%u"), static_cast<unsigned>(pv));
-      DrawTextRight(174, y1, y2, clipArea, &jetbrains_mono_14, isArmed ? kColorAmber : (isBest ? kColorGreen : kColorCyan), yTxt);
+      std::snprintf(txt, sizeof(txt), isArmed ? "[%u]" : (isBest ? "+%u" : "%u"), static_cast<unsigned>(pv));
+      yCol = isArmed ? kColorAmber : (isBest ? kColorGreen : kColorCyan);
+      yPtr = txt;
     } else if (scores[0][cat] >= 0) {
-      std::snprintf(yTxt, sizeof(yTxt), "%d", static_cast<int>(scores[0][cat]));
-      DrawTextRight(174, y1, y2, clipArea, &jetbrains_mono_14, kColorCyan, yTxt);
-    } else {
-      DrawTextRight(174, y1, y2, clipArea, &jetbrains_mono_14, kColorDim, "-");
+      std::snprintf(txt, sizeof(txt), "%d", static_cast<int>(scores[0][cat]));
+      yCol = kColorCyan;
+      yPtr = txt;
     }
+    DrawTextRight(174, y1, y2, clipArea, &jetbrains_mono_14, yCol, yPtr);
 
-    char aTxt[8];
+    lv_color_t aCol = kColorDim;
+    const char* aPtr = "-";
     if (scores[1][cat] >= 0) {
-      std::snprintf(aTxt, sizeof(aTxt), "%d", static_cast<int>(scores[1][cat]));
-      DrawTextRight(230, y1, y2, clipArea, &jetbrains_mono_14, kColorAmber, aTxt);
-    } else {
-      DrawTextRight(230, y1, y2, clipArea, &jetbrains_mono_14, kColorDim, "-");
+      std::snprintf(txt, sizeof(txt), "%d", static_cast<int>(scores[1][cat]));
+      aCol = kColorAmber;
+      aPtr = txt;
     }
+    DrawTextRight(230, y1, y2, clipArea, &jetbrains_mono_14, aCol, aPtr);
   }
 
-  DrawFilledRect({6, 193, 234, 217}, clipArea, kColorPanel, 6, 1, kColorCyan);
-  DrawTextLeft(12, 193, 217, clipArea, &jetbrains_mono_14, kColorCyan, (yahtzeeBonus[0] || yahtzeeBonus[1]) ? "TOTAL (+B)" : "GRAND TOTAL");
-  char t0[8], t1[8];
-  std::snprintf(t0, sizeof(t0), "%u", static_cast<unsigned>(GrandTotal(0)));
-  std::snprintf(t1, sizeof(t1), "%u", static_cast<unsigned>(GrandTotal(1)));
-  DrawTextRight(174, 193, 217, clipArea, &jetbrains_mono_14, kColorCyan, t0);
-  DrawTextRight(228, 193, 217, clipArea, &jetbrains_mono_14, kColorAmber, t1);
+  char v0[8], v1[8];
+  if (upper) {
+    DrawFilledRect({6, 183, 234, 217}, clipArea, kColorPanel, 6, 1, kColorPanelBorder);
+    const uint16_t u0 = UpperSum(0);
+    const uint16_t u1 = UpperSum(1);
+    auto fmtBonus = [](char out[8], uint16_t u) {
+      if (u >= 63) {
+        std::strcpy(out, "+35");
+      } else {
+        std::snprintf(out, 8, "%u/63", static_cast<unsigned>(u));
+      }
+    };
+    fmtBonus(v0, u0);
+    fmtBonus(v1, u1);
+    DrawTextLeft(12, 184, 199, clipArea, &jetbrains_mono_14, kColorMuted, "BONUS +35");
+    DrawTextRight(174, 184, 199, clipArea, &jetbrains_mono_14, (u0 >= 63) ? kColorGreen : kColorMuted, v0);
+    DrawTextRight(228, 184, 199, clipArea, &jetbrains_mono_14, (u1 >= 63) ? kColorGreen : kColorMuted, v1);
 
-  DrawTextLeft(10, 218, 238, clipArea, &jetbrains_mono_14, kColorDim, "< U");
-  DrawTextRight(230, 218, 238, clipArea, &jetbrains_mono_14, kColorDim, "D >");
-  DrawPageDots(2, clipArea);
+    std::snprintf(v0, sizeof(v0), "%u", static_cast<unsigned>(u0 + UpperBonus(0)));
+    std::snprintf(v1, sizeof(v1), "%u", static_cast<unsigned>(u1 + UpperBonus(1)));
+    DrawTextLeft(12, 200, 215, clipArea, &jetbrains_mono_14, kColorWhite, "UPPER SUM");
+    DrawTextRight(174, 200, 215, clipArea, &jetbrains_mono_14, kColorCyan, v0);
+    DrawTextRight(228, 200, 215, clipArea, &jetbrains_mono_14, kColorAmber, v1);
+  } else {
+    DrawFilledRect({6, 193, 234, 217}, clipArea, kColorPanel, 6, 1, kColorCyan);
+    DrawTextLeft(12, 193, 217, clipArea, &jetbrains_mono_14, kColorCyan, (yahtzeeBonus[0] || yahtzeeBonus[1]) ? "TOTAL (+B)" : "GRAND TOTAL");
+    std::snprintf(v0, sizeof(v0), "%u", static_cast<unsigned>(GrandTotal(0)));
+    std::snprintf(v1, sizeof(v1), "%u", static_cast<unsigned>(GrandTotal(1)));
+    DrawTextRight(174, 193, 217, clipArea, &jetbrains_mono_14, kColorCyan, v0);
+    DrawTextRight(228, 193, 217, clipArea, &jetbrains_mono_14, kColorAmber, v1);
+  }
+
+  DrawTextLeft(10, 218, 238, clipArea, &jetbrains_mono_14, kColorDim, upper ? "< D" : "< U");
+  DrawTextRight(230, 218, 238, clipArea, &jetbrains_mono_14, kColorDim, upper ? "L >" : "D >");
+  DrawPageDots(upper ? 1 : 2, clipArea);
 }
 
 void Yahtzee::DrawGameOver(const lv_area_t* clipArea) {

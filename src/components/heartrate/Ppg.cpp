@@ -551,7 +551,7 @@ int Ppg::ProcessHeartRate() {
       pExp = std::clamp(pExp, 0.0f, 1.15f);
       for (uint16_t i = 0; i < roiLen; ++i) {
         const float fBpm = static_cast<float>(roiBeginBin + i) * freqResBpm;
-        spRoi[i] *= std::pow(fBpm / 95.0f, pExp);
+        spRoi[i] *= std::exp(pExp * std::log(fBpm * (1.0f / 95.0f)));
       }
     }
   }

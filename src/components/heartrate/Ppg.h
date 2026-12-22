@@ -86,16 +86,19 @@ namespace Pinetime {
       // HMM posterior over cardiac ROI bins (54 floats = 216 B)
       std::array<float, roiLen> posterior {};
 
-      // Scratch working buffers kept as members (BSS) so HeartRateTask stack stays tiny
+      // Scratch working buffers kept as members (BSS) so HeartRateTask stack stays tiny.
+      // gram[9][9] is only live inside CancelMotionInWindow(), before fftRe is touched.
       std::array<float, windowLen> workWin {};
-      std::array<float, halfFftLen> fftRe {};
+      union {
+        std::array<float, halfFftLen> fftRe {};
+        std::array<std::array<float, 9>, 9> gram;
+      };
       std::array<float, halfFftLen> fftIm {};
       std::array<float, roiEndBin> magPpg {};
       std::array<float, roiEndBin> magMot {};
       std::array<float, roiLen> spRoi {};
       std::array<float, roiLen> score {};
       std::array<float, roiLen> predPost {};
-      std::array<std::array<float, 9>, 9> gram {};
 
       // Acquisition / settling / contact state
       uint16_t writeIdx = 0;

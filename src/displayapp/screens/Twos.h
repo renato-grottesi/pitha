@@ -85,7 +85,7 @@ namespace Pinetime {
     template <>
     struct AppTraits<Apps::Twos> {
       static constexpr Apps app = Apps::Twos;
-      static constexpr const char* icon = "2";
+      static constexpr const char* icon = "2s";
 
       static Screens::Screen* Create(AppControllers& controllers) {
         return new Screens::Twos(controllers.filesystem, controllers.motorController);

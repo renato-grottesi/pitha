@@ -8,6 +8,7 @@
 #include "displayapp/apps/Apps.h"
 #include "displayapp/Controllers.h"
 #include "displayapp/screens/Screen.h"
+#include "displayapp/screens/Symbols.h"
 #include "components/fs/FS.h"
 #include "components/motor/MotorController.h"
 
@@ -107,8 +108,7 @@ namespace Pinetime {
 
         void DrawMenu(const lv_area_t* clipArea);
         void DrawDice(const lv_area_t* clipArea);
-        void DrawUpper(const lv_area_t* clipArea);
-        void DrawLower(const lv_area_t* clipArea);
+        void DrawScorePage(const lv_area_t* clipArea, bool upper);
         void DrawGameOver(const lv_area_t* clipArea);
 
         void HandleMenuTap(lv_coord_t x, lv_coord_t y);
@@ -160,7 +160,7 @@ namespace Pinetime {
     template <>
     struct AppTraits<Apps::Yahtzee> {
       static constexpr Apps app = Apps::Yahtzee;
-      static constexpr const char* icon = "YZ";
+      static constexpr const char* icon = Screens::Symbols::threeDice;
 
       static Screens::Screen* Create(AppControllers& controllers) {
         return new Screens::Yahtzee(controllers.filesystem, controllers.motorController);

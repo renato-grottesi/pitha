@@ -297,6 +297,23 @@ uint8_t SimpleWeatherService::GetHourlyCount() const {
   return 0;
 }
 
+const SimpleWeatherService::HourlyEntry* SimpleWeatherService::FindHourlyEntry(uint8_t day, uint8_t hour) const {
+  if (hourlyCount == 0) {
+    return nullptr;
+  }
+  const auto currentTime = dateTimeController.CurrentDateTime().time_since_epoch();
+  const auto weatherTp = std::chrono::seconds {hourlyTimestamp};
+  if (currentTime - weatherTp >= std::chrono::hours {48}) {
+    return nullptr;
+  }
+  for (uint8_t i = 0; i < hourlyCount; ++i) {
+    if (hourlyForecast[i].day == day && hourlyForecast[i].hour == hour) {
+      return &hourlyForecast[i];
+    }
+  }
+  return nullptr;
+}
+
 bool SimpleWeatherService::IsNightAtHour(uint8_t hour) const {
   if (currentWeather && currentWeather->sunrise != -1 && currentWeather->sunset != -1) {
     if (currentWeather->sunrise == -2) {

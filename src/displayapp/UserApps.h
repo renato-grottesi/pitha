@@ -30,7 +30,7 @@
 #include "displayapp/screens/Yahtzee.h"
 #include "displayapp/screens/Tile.h"
 #include "displayapp/screens/ApplicationList.h"
-#include "displayapp/screens/WatchFaceDigital.h"
+//#include "displayapp/screens/WatchFaceDigital.h"
 #include "displayapp/screens/WatchFaceAnalog.h"
 #include "displayapp/screens/WatchFaceCasioStyleG7710.h"
 #include "displayapp/screens/WatchFaceInfineat.h"
@@ -38,7 +38,7 @@
 #include "displayapp/screens/WatchFaceTerminal.h"
 #include "displayapp/screens/WatchFaceNumerals.h"
 #include "displayapp/screens/WatchFacePrideFlag.h"
-#include "displayapp/screens/WatchFaceLegend.h"
+//#include "displayapp/screens/WatchFaceLegend.h"
 #include "displayapp/screens/WatchFaceLights.h"
 #include "displayapp/screens/WatchFacePolygons.h"
 #include "displayapp/screens/WatchFaceLava.h"
@@ -142,7 +142,7 @@ namespace Pinetime {
     template <>
     struct AppTraits<Apps::HaTvRemote> {
       static constexpr Apps app = Apps::HaTvRemote;
-      static constexpr const char* icon = "TV";
+      static constexpr const char* icon = Screens::Symbols::tv;
 
       static Screens::Screen* Create(AppControllers& controllers) {
         return new Screens::HomeAssistantTvRemote(*controllers.haService, controllers.motorController);

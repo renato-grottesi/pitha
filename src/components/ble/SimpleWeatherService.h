@@ -171,6 +171,7 @@ namespace Pinetime {
       void SetHourlyForecastChunk(uint8_t offset, uint8_t count, uint8_t totalCount, const HourlyEntry* entries);
 
       uint8_t GetHourlyCount() const;
+      const HourlyEntry* FindHourlyEntry(uint8_t day, uint8_t hour) const;
       const HourlyEntry& GetHourlyEntry(uint8_t idx) const {
         return hourlyForecast[idx < MaxNbHourlyForecast ? idx : 0];
       }

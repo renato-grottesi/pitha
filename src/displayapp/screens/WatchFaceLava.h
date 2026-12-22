@@ -114,8 +114,13 @@ namespace Pinetime {
         void SpawnBlob(LavaBlob& b, float startY);
         void UpdateBlobLobes(LavaBlob& b);
         void StepAnimation(float dtSec);
+        void UpdateBubblePalette(bool force);
 
         void UpdateTimeDigits(bool animate);
+
+        struct RgbU8 {
+          uint8_t r, g, b;
+        };
 
         PreparedDigit digits[4] {};
         uint8_t fromDigit[4] {0, 0, 0, 0};
@@ -125,6 +130,12 @@ namespace Pinetime {
         bool digitsInitialized = false;
 
         LavaBlob blobs[MaxBlobs] {};
+        RgbU8 activePalette[6] {};
+        uint16_t activeSolid[6] {};
+        uint32_t lastWeatherVersion = 0;
+        int8_t lastPaletteMonth = -1;
+        int8_t lastPaletteDay = -1;
+        int8_t lastPaletteHour = -1;
         uint32_t rngState = 0x51A7C0DEu;
         uint8_t lastColorIdx = 0;
         float animTimeSec = 0.0f;
@@ -139,6 +150,7 @@ namespace Pinetime {
 
         Controllers::DateTime& dateTimeController;
         Controllers::Settings& settingsController;
+        Controllers::SimpleWeatherService& weatherService;
         Controllers::FS& filesystem;
 
         lv_task_t* taskRefresh;

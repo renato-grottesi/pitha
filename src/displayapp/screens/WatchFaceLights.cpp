@@ -153,7 +153,7 @@ namespace {
   }
 }
 
-WatchFaceLights::WatchFaceLights(Controllers::DateTime& dateTimeController,
+__attribute__((optimize("Os"))) WatchFaceLights::WatchFaceLights(Controllers::DateTime& dateTimeController,
                                  const Controllers::Battery& /*batteryController*/,
                                  const Controllers::Ble& /*bleController*/,
                                  const Controllers::AlarmController& /*alarmController*/,
@@ -475,7 +475,7 @@ void WatchFaceLights::DrawBackground(lv_obj_t* obj, const lv_area_t* clipArea) {
   }
 }
 
-void WatchFaceLights::UpdateClock() {
+__attribute__((optimize("Os"))) void WatchFaceLights::UpdateClock() {
   const uint8_t hour = dateTimeController.Hours();
   const uint8_t minute = dateTimeController.Minutes();
   const uint8_t second = dateTimeController.Seconds();

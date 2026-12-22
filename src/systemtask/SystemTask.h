@@ -142,6 +142,17 @@ namespace Pinetime {
       void GoToRunning();
       void GoToSleep();
       void UpdateMotion();
+#ifndef PINETIME_IS_RECOVERY
+      uint32_t CurrentStepsEpochDay() const;
+      void LoadSteps();
+      void SaveSteps(bool force);
+      void ReconcileStepsDate();
+
+      uint32_t savedStepsEpochDay = 0;
+      uint32_t lastSavedToday = 0;
+      uint32_t lastSavedYesterday = 0;
+      TickType_t lastStepsSaveTick = 0;
+#endif
       static constexpr TickType_t batteryMeasurementPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
 
       SystemMonitor monitor;

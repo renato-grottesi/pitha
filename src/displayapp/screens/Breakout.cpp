@@ -243,7 +243,7 @@ Breakout::~Breakout() {
   CleanupViews();
 }
 
-void Breakout::LoadSave() {
+__attribute__((optimize("Os"))) void Breakout::LoadSave() {
   SaveData data {};
   if (!GameMenu::LoadFile(filesystem, kSavePath, &data, sizeof(data))) {
     return;
@@ -340,7 +340,7 @@ void Breakout::ShowLevelSelect() {
   lv_obj_invalidate(menuObj);
 }
 
-void Breakout::ShowGame(bool isNew, uint8_t startLevel) {
+__attribute__((optimize("Os"))) void Breakout::ShowGame(bool isNew, uint8_t startLevel) {
   CleanupViews();
   view = View::Playing;
   if (!wakeLocked) {
@@ -496,7 +496,7 @@ void Breakout::InvalidateRect(int32_t x1, int32_t y1, int32_t x2, int32_t y2) {
   }
 }
 
-void Breakout::LoadLevel(uint8_t idx) {
+__attribute__((optimize("Os"))) void Breakout::LoadLevel(uint8_t idx) {
   level = idx % NumLevels;
   bricks.fill(0);
   bricksRemaining = 0;
@@ -525,7 +525,7 @@ void Breakout::LoadLevel(uint8_t idx) {
   lv_obj_invalidate(playfieldObj);
 }
 
-void Breakout::ResetBallOnPaddle() {
+__attribute__((optimize("Os"))) void Breakout::ResetBallOnPaddle() {
   InvalidateRect(prevBallX, prevBallY, prevBallX + BallSize - 1, prevBallY + BallSize - 1);
 
   ballXQ4 = paddleXQ4 + ((PaddleW - BallSize) * 8);
@@ -972,7 +972,7 @@ void Breakout::Refresh() {
   }
 }
 
-bool Breakout::OnTouchEvent(TouchEvents event) {
+__attribute__((optimize("Os"))) bool Breakout::OnTouchEvent(TouchEvents event) {
   if (view == View::Menu) {
     return false;
   }

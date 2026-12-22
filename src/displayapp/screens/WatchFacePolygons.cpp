@@ -227,7 +227,7 @@ namespace {
   };
 }
 
-WatchFacePolygons::WatchFacePolygons(Controllers::DateTime& dateTimeController,
+__attribute__((optimize("Os"))) WatchFacePolygons::WatchFacePolygons(Controllers::DateTime& dateTimeController,
                                      const Controllers::Battery& /*batteryController*/,
                                      const Controllers::Ble& /*bleController*/,
                                      const Controllers::AlarmController& /*alarmController*/,

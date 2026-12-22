@@ -20,7 +20,7 @@ using namespace Pinetime::Applications::Screens;
 static_assert(sizeof(WatchFaceLava) <= 1800, "WatchFaceLava must stay lean on FreeRTOS heap");
 
 namespace {
-  struct RgbU8 {
+  struct PalRgb {
     uint8_t r, g, b;
   };
 
@@ -33,27 +33,20 @@ namespace {
 #endif
   }
 
-  // Vivid Polygons-inspired modernist lava blob palette
-  constexpr RgbU8 kBlobPaletteU8[6] = {
-    {255,  52,  92}, // Coral Red
-    {  0, 214, 245}, // Electric Cyan
-    {255, 210,  14}, // Vivid Yellow
-    { 46, 224, 118}, // Emerald Green
-    {235,  64, 224}, // Hot Magenta
-    {255, 132,  30}, // Tangerine Orange
-  };
+  // Seasonal & weather color families (3 shades each, tuned for #050508 OLED + white digits)
+  constexpr PalRgb kPalFrost[3] = {{238, 245, 255}, {212, 230, 250}, {191, 216, 246}};
+  constexpr PalRgb kPalIceBlue[3] = {{126, 224, 255}, {77, 210, 255}, {43, 184, 240}};
+  constexpr PalRgb kPalRainBlue[3] = {{59, 130, 246}, {43, 104, 232}, {29, 78, 216}};
+  constexpr PalRgb kPalWinterSteel[3] = {{92, 122, 234}, {78, 168, 222}, {63, 136, 197}};
+  constexpr PalRgb kPalSpringGreen[3] = {{85, 235, 141}, {128, 240, 110}, {53, 223, 176}};
+  constexpr PalRgb kPalSummerGreen[3] = {{22, 196, 112}, {28, 200, 154}, {15, 168, 120}};
+  constexpr PalRgb kPalWarmRed[3] = {{255, 52, 92}, {255, 82, 68}, {232, 42, 91}};
+  constexpr PalRgb kPalAutumnOrange[3] = {{255, 107, 26}, {255, 149, 26}, {232, 61, 47}};
+  constexpr PalRgb kColorHeatAmber1 = {255, 170, 26};
+  constexpr PalRgb kColorLightning = {255, 210, 14};
 
   constexpr uint16_t kColorBgRaw = PackRgb565(0x05, 0x05, 0x08);
   constexpr uint16_t kColorWhiteRaw = PackRgb565(0xF8, 0xF8, 0xFA);
-
-  constexpr uint16_t kBlobSolidRaw[6] = {
-    PackRgb565(255,  52,  92),
-    PackRgb565(  0, 214, 245),
-    PackRgb565(255, 210,  14),
-    PackRgb565( 46, 224, 118),
-    PackRgb565(235,  64, 224),
-    PackRgb565(255, 132,  30),
-  };
 
   __attribute__((always_inline)) inline lv_color_t RawToLvColor(uint16_t raw) {
     lv_color_t c;
@@ -150,7 +143,7 @@ namespace {
   constexpr float kLobeK = 7.5f;
   constexpr float kBlobBlobK = 14.0f;
   constexpr float kStrokeR = 9.8f;
-  constexpr TickType_t kMorphDurationTicks = pdMS_TO_TICKS(500);
+  constexpr TickType_t kMorphDurationTicks = pdMS_TO_TICKS(2000);
   constexpr uint32_t kTargetFrameMs = 33u; // steady 30 FPS cap
 
   // Bypass global -fno-builtin so Cortex-M4F emits 14-cycle vsqrt.f32 and 1-cycle vabs.f32
@@ -413,7 +406,7 @@ namespace {
 #endif
 }
 
-WatchFaceLava::WatchFaceLava(Controllers::DateTime& dateTimeController,
+__attribute__((optimize("Os"))) WatchFaceLava::WatchFaceLava(Controllers::DateTime& dateTimeController,
                              const Controllers::Battery& /*batteryController*/,
                              const Controllers::Ble& /*bleController*/,
                              const Controllers::AlarmController& /*alarmController*/,
@@ -424,10 +417,11 @@ WatchFaceLava::WatchFaceLava(Controllers::DateTime& dateTimeController,
                              Controllers::Settings& settingsController,
                              Controllers::HeartRateController& /*heartRateController*/,
                              Controllers::MotionController& /*motionController*/,
-                             Controllers::SimpleWeatherService& /*weatherService*/,
+                             Controllers::SimpleWeatherService& weatherService,
                              Controllers::FS& filesystem)
   : dateTimeController {dateTimeController},
     settingsController {settingsController},
+    weatherService {weatherService},
     filesystem {filesystem} {
 
   bgObject = lv_obj_create(lv_scr_act(), nullptr);
@@ -443,6 +437,7 @@ WatchFaceLava::WatchFaceLava(Controllers::DateTime& dateTimeController,
     rngState = 0x51A7C0DEu;
   }
 
+  UpdateBubblePalette(true);
   UpdateTimeDigits(false);
   InitBlobs();
   needFullInvalidate = false;
@@ -493,13 +488,14 @@ void WatchFaceLava::OnDisplaySleep() {
 void WatchFaceLava::OnDisplayWake() {
   isSleeping = false;
   lastStepTick = xTaskGetTickCount();
+  UpdateBubblePalette(true);
   UpdateTimeDigits(false);
 #if LAVA_PROFILE
   g_prof.lastRefreshCyc = 0u;
 #endif
 }
 
-void WatchFaceLava::PrepareDigit(int qIdx, uint8_t dFrom, uint8_t dTo, float morphT) {
+__attribute__((optimize("Os"))) void WatchFaceLava::PrepareDigit(int qIdx, uint8_t dFrom, uint8_t dTo, float morphT) {
   const DigitDef& a = kDigitFont[dFrom % 10];
   const DigitDef& b = kDigitFont[dTo % 10];
   const float t = SmoothstepF(0.0f, 1.0f, morphT);
@@ -674,7 +670,135 @@ __attribute__((always_inline)) inline float WatchFaceLava::EvalDigitSdf(const Pr
   return best;
 }
 
-void WatchFaceLava::SpawnBlob(LavaBlob& b, float startY) {
+__attribute__((noinline, optimize("Os"))) void WatchFaceLava::UpdateBubblePalette(bool force) {
+  const uint8_t month = static_cast<uint8_t>(dateTimeController.Month());
+  const uint8_t day = dateTimeController.Day();
+  const uint8_t hour = dateTimeController.Hours();
+  const uint32_t wVer = weatherService.GetHourlyVersion();
+  if (!force && month == lastPaletteMonth && day == lastPaletteDay && hour == lastPaletteHour && wVer == lastWeatherVersion) {
+    return;
+  }
+  lastPaletteMonth = static_cast<int8_t>(month);
+  lastPaletteDay = static_cast<int8_t>(day);
+  lastPaletteHour = static_cast<int8_t>(hour);
+  lastWeatherVersion = wVer;
+
+  // Meteorological seasons: Winter (Dec-Feb), Spring (Mar-May), Summer (Jun-Aug), Autumn (Sep-Nov)
+  enum class Season : uint8_t { Winter, Spring, Summer, Autumn };
+  Season season = Season::Winter;
+  if (month >= 3 && month <= 5) {
+    season = Season::Spring;
+  } else if (month >= 6 && month <= 8) {
+    season = Season::Summer;
+  } else if (month >= 9 && month <= 11) {
+    season = Season::Autumn;
+  }
+
+  bool hasWeather = false;
+  int16_t tempC = 0;
+  auto icon = Controllers::SimpleWeatherService::Icons::Unknown;
+
+  if (auto cur = weatherService.Current(); cur.has_value()) {
+    hasWeather = true;
+    tempC = cur->temperature.Celsius();
+    icon = cur->iconId;
+  } else if (const auto* fc = weatherService.FindHourlyEntry(day, hour); fc != nullptr) {
+    hasWeather = true;
+    tempC = fc->tempC;
+    icon = fc->iconId;
+  }
+
+  const PalRgb* seasonGreen = (season == Season::Spring) ? kPalSpringGreen : kPalSummerGreen;
+  const PalRgb* famA = seasonGreen;
+  const PalRgb* famB = seasonGreen;
+  uint8_t countA = 6;
+  bool isStorm = false;
+  bool isHeatwave = false;
+  bool isRain = false;
+
+  if (!hasWeather) {
+    switch (season) {
+      case Season::Winter:
+        famA = kPalWinterSteel;
+        famB = kPalIceBlue;
+        countA = 3;
+        break;
+      case Season::Spring:
+      case Season::Summer:
+        break;
+      case Season::Autumn:
+        famA = famB = kPalAutumnOrange;
+        break;
+    }
+  } else {
+    using Icons = Controllers::SimpleWeatherService::Icons;
+    const bool isSnow = (icon == Icons::Snow);
+    isStorm = (icon == Icons::Thunderstorm);
+    isRain = (icon == Icons::CloudShowerHeavy || icon == Icons::CloudSunRain || isStorm);
+
+    if (season == Season::Winter) {
+      if (tempC < -3) {
+        famA = isSnow ? kPalFrost : kPalIceBlue;
+        famB = isRain ? kPalRainBlue : kPalIceBlue;
+        countA = (isSnow || isRain) ? 3 : 6;
+      } else if (isSnow) {
+        famA = kPalFrost;
+        famB = kPalIceBlue;
+        countA = 4;
+      } else {
+        famA = famB = isRain ? kPalRainBlue : kPalWinterSteel;
+      }
+    } else if (season == Season::Autumn) {
+      if (tempC < 10) {
+        famA = isSnow ? kPalFrost : kPalIceBlue;
+        famB = isSnow ? kPalIceBlue : (isRain ? kPalRainBlue : kPalAutumnOrange);
+        countA = (isSnow || isRain) ? 3 : 4;
+      } else {
+        famA = isSnow ? kPalFrost : kPalAutumnOrange;
+        famB = isRain ? kPalRainBlue : kPalAutumnOrange;
+        countA = (isSnow || isRain) ? 3 : 6;
+      }
+    } else {
+      // Spring & Summer
+      if (tempC < 10) {
+        famA = isSnow ? kPalFrost : kPalIceBlue;
+        famB = isSnow ? kPalIceBlue : (isRain ? kPalRainBlue : seasonGreen);
+        countA = (isSnow || isRain) ? 3 : 4;
+      } else if (tempC < 20) {
+        famA = isSnow ? kPalFrost : seasonGreen;
+        famB = isRain ? kPalRainBlue : seasonGreen;
+        countA = (isSnow || isRain) ? 3 : 6;
+      } else {
+        famA = isSnow ? kPalFrost : kPalWarmRed;
+        famB = isSnow ? seasonGreen : (isRain ? kPalRainBlue : kPalWarmRed);
+        countA = (isSnow || isRain) ? 3 : 6;
+        isHeatwave = (!isSnow && tempC >= 28);
+      }
+    }
+  }
+
+  for (uint8_t i = 0; i < 6; ++i) {
+    const PalRgb c = (i < countA) ? famA[i % 3] : famB[(i - countA) % 3];
+    activePalette[i] = {c.r, c.g, c.b};
+  }
+  if (isHeatwave) {
+    activePalette[4] = {kColorHeatAmber1.r, kColorHeatAmber1.g, kColorHeatAmber1.b};
+    if (!isRain) {
+      activePalette[5] = {kColorLightning.r, kColorLightning.g, kColorLightning.b};
+    }
+  }
+  if (isStorm) {
+    activePalette[5] = {kColorLightning.r, kColorLightning.g, kColorLightning.b};
+  }
+  for (uint8_t i = 0; i < 6; ++i) {
+    activeSolid[i] = PackRgb565(activePalette[i].r, activePalette[i].g, activePalette[i].b);
+  }
+  if (!force) {
+    needFullInvalidate = true;
+  }
+}
+
+__attribute__((optimize("Os"))) void WatchFaceLava::SpawnBlob(LavaBlob& b, float startY) {
   b.active = true;
   b.hadPrevArea = false;
   b.baseR = RandRange(11.5f, 18.0f);
@@ -886,7 +1010,7 @@ void WatchFaceLava::DrawFrame(lv_obj_t* obj, const lv_area_t* clipArea) {
   }
 
   auto evalBlobs = [&](uint8_t mask, float fx, float fy) -> BlobSample {
-    BlobSample out {32.0f, kBlobPaletteU8[0].r, kBlobPaletteU8[0].g, kBlobPaletteU8[0].b};
+    BlobSample out {32.0f, activePalette[0].r, activePalette[0].g, activePalette[0].b};
     bool first = true;
     for (int i = 0; i < MaxBlobs; ++i) {
       if ((mask & static_cast<uint8_t>(1u << i)) == 0u) {
@@ -910,7 +1034,7 @@ void WatchFaceLava::DrawFrame(lv_obj_t* obj, const lv_area_t* clipArea) {
         const float dl = FastSqrt(d2) - b.lobes[l].r;
         db = (l == 0u) ? dl : SminSimple(db, dl, kLobeK);
       }
-      const RgbU8 pal = kBlobPaletteU8[b.colorIdx];
+      const RgbU8 pal = activePalette[b.colorIdx];
       if (first) {
         out = {db, pal.r, pal.g, pal.b};
         first = false;
@@ -1106,11 +1230,11 @@ void WatchFaceLava::DrawFrame(lv_obj_t* obj, const lv_area_t* clipArea) {
           if (bMin >= 1.25f) {
             FillTileSolid(dispBuf, dispArea, dispW, x0, y0, x1, y1, kColorBgRaw);
           } else if (bMax <= -1.25f && singleBlobIdx >= 0) {
-            FillTileSolid(dispBuf, dispArea, dispW, x0, y0, x1, y1, kBlobSolidRaw[blobs[singleBlobIdx].colorIdx]);
+            FillTileSolid(dispBuf, dispArea, dispW, x0, y0, x1, y1, activeSolid[blobs[singleBlobIdx].colorIdx]);
           } else if (singleBlobIdx >= 0) {
             const uint8_t cIdx = blobs[singleBlobIdx].colorIdx;
-            const RgbU8 pal = kBlobPaletteU8[cIdx];
-            const uint16_t solid = kBlobSolidRaw[cIdx];
+            const RgbU8 pal = activePalette[cIdx];
+            const uint16_t solid = activeSolid[cIdx];
             for (int32_t y = y0; y <= y1; ++y) {
               const float v = static_cast<float>(y - yb) * 0.25f;
               const float bl = bs00.d + (bs01.d - bs00.d) * v;
@@ -1209,11 +1333,12 @@ void WatchFaceLava::DrawFrame(lv_obj_t* obj, const lv_area_t* clipArea) {
 #endif
 }
 
-void WatchFaceLava::UpdateTimeDigits(bool animate) {
+__attribute__((optimize("Os"))) void WatchFaceLava::UpdateTimeDigits(bool animate) {
   currentDateTime = std::chrono::time_point_cast<std::chrono::minutes>(dateTimeController.CurrentDateTime());
   if (!currentDateTime.IsUpdated() && digitsInitialized) {
     return;
   }
+  UpdateBubblePalette(false);
 
   uint8_t hour = dateTimeController.Hours();
   const uint8_t minute = dateTimeController.Minutes();

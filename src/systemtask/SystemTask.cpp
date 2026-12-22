@@ -17,6 +17,7 @@
 #include "main.h"
 #include "BootErrors.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -27,6 +28,42 @@ namespace {
   inline bool in_isr() {
     return (SCB->ICSR & SCB_ICSR_VECTACTIVE_Msk) != 0;
   }
+
+#ifndef PINETIME_IS_RECOVERY
+  constexpr const char* kStepsSavePath = "/steps.dat";
+  constexpr uint32_t kStepsSaveMagic = 0x53545031u; // "STP1"
+
+  struct StepsSaveData {
+    uint32_t magic;
+    uint32_t epochDay;
+    uint32_t today;
+    uint32_t yesterday;
+    uint32_t checksum;
+  };
+
+  uint32_t StepsChecksum(const StepsSaveData& d) {
+    uint32_t h = 2166136261u;
+    const auto* b = reinterpret_cast<const uint8_t*>(&d);
+    for (size_t i = 0; i < offsetof(StepsSaveData, checksum); ++i) {
+      h ^= b[i];
+      h *= 16777619u;
+    }
+    return h;
+  }
+
+  // Howard Hinnant civil date -> days since 1970-01-01 (0 if year < 2024 / clock unsynced).
+  uint32_t DaysFromCivil(int32_t y, uint32_t m, uint32_t d) {
+    if (y < 2024 || m < 1 || m > 12 || d < 1 || d > 31) {
+      return 0;
+    }
+    y -= (m <= 2) ? 1 : 0;
+    const int32_t era = (y >= 0 ? y : y - 399) / 400;
+    const uint32_t yoe = static_cast<uint32_t>(y - era * 400);
+    const uint32_t doy = (153u * (m + (m > 2 ? -3 : 9)) + 2u) / 5u + d - 1u;
+    const uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return static_cast<uint32_t>(era * 146097 + static_cast<int32_t>(doe) - 719468);
+  }
+#endif
 }
 
 void MeasureBatteryTimerCallback(TimerHandle_t xTimer) {
@@ -139,6 +176,9 @@ void SystemTask::Work() {
 
   motionSensor.Init();
   motionController.Init(motionSensor.DeviceType());
+#ifndef PINETIME_IS_RECOVERY
+  LoadSteps();
+#endif
   settingsController.Init();
 
   displayApp.Register(this);
@@ -225,6 +265,9 @@ void SystemTask::Work() {
           if (alarmController.IsEnabled()) {
             alarmController.ScheduleAlarm();
           }
+#ifndef PINETIME_IS_RECOVERY
+          ReconcileStepsDate();
+#endif
           break;
         case Messages::OnNewNotification:
           if (settingsController.GetNotificationStatus() == Pinetime::Controllers::Settings::Notification::On) {
@@ -250,6 +293,9 @@ void SystemTask::Work() {
           break;
         case Messages::BleFirmwareUpdateFinished:
           if (bleController.State() == Pinetime::Controllers::Ble::FirmwareUpdateStates::Validated) {
+#ifndef PINETIME_IS_RECOVERY
+            SaveSteps(true);
+#endif
             NVIC_SystemReset();
           }
           wakeLocksHeld--;
@@ -338,6 +384,10 @@ void SystemTask::Work() {
         case Messages::OnNewDay:
           motionSensor.ResetStepCounter();
           motionController.AdvanceDay();
+#ifndef PINETIME_IS_RECOVERY
+          savedStepsEpochDay = CurrentStepsEpochDay();
+          SaveSteps(true);
+#endif
           break;
         case Messages::OnNewHour:
           using Pinetime::Controllers::AlarmController;
@@ -439,6 +489,9 @@ void SystemTask::GoToSleep() {
     return;
   }
   NRF_LOG_INFO("[systemtask] Going to sleep");
+#ifndef PINETIME_IS_RECOVERY
+  SaveSteps(false);
+#endif
   if (settingsController.GetAlwaysOnDisplay()) {
     displayApp.PushMessage(Pinetime::Applications::Display::Messages::GoToAOD);
   } else {
@@ -456,6 +509,19 @@ void SystemTask::UpdateMotion() {
   auto motionValues = motionSensor.Process();
 
   motionController.Update(motionValues.x, motionValues.y, motionValues.z, motionValues.steps);
+
+#ifndef PINETIME_IS_RECOVERY
+  const uint32_t curSteps = motionController.NbSteps();
+  if (curSteps != lastSavedToday) {
+    const uint32_t stepDelta = (curSteps > lastSavedToday) ? (curSteps - lastSavedToday) : lastSavedToday;
+    const bool sleeping = (state == SystemTaskState::Sleeping);
+    const uint32_t minDelta = sleeping ? 100u : 25u;
+    const TickType_t minInterval = sleeping ? pdMS_TO_TICKS(300000) : pdMS_TO_TICKS(60000);
+    if (stepDelta >= minDelta || (xTaskGetTickCount() - lastStepsSaveTick) >= minInterval) {
+      SaveSteps(false);
+    }
+  }
+#endif
 
   if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep) {
     if ((settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::RaiseWrist) &&
@@ -501,6 +567,106 @@ void SystemTask::HandleButtonAction(Controllers::ButtonActions action) {
 
   fastWakeUpDone = false;
 }
+
+#ifndef PINETIME_IS_RECOVERY
+uint32_t SystemTask::CurrentStepsEpochDay() const {
+  return DaysFromCivil(dateTimeController.Year(), static_cast<uint32_t>(dateTimeController.Month()), dateTimeController.Day());
+}
+
+void SystemTask::LoadSteps() {
+  const uint32_t todayDay = CurrentStepsEpochDay();
+  lfs_file_t file;
+  bool valid = false;
+  StepsSaveData data {};
+  if (fs.FileOpen(&file, kStepsSavePath, LFS_O_RDONLY) == LFS_ERR_OK) {
+    const int n = fs.FileRead(&file, reinterpret_cast<uint8_t*>(&data), sizeof(data));
+    fs.FileClose(&file);
+    valid = (n == static_cast<int>(sizeof(data)) && data.magic == kStepsSaveMagic && data.checksum == StepsChecksum(data));
+  }
+
+  if (valid) {
+    if (todayDay == 0 || data.epochDay == 0 || data.epochDay == todayDay) {
+      motionController.RestoreSteps(data.today, data.yesterday);
+      savedStepsEpochDay = (todayDay != 0) ? todayDay : data.epochDay;
+      if (todayDay != 0 && data.epochDay == 0) {
+        SaveSteps(true);
+      }
+    } else if (todayDay == data.epochDay + 1u) {
+      motionController.RestoreSteps(0, data.today);
+      savedStepsEpochDay = todayDay;
+      SaveSteps(true);
+    } else {
+      motionController.RestoreSteps(0, 0);
+      savedStepsEpochDay = todayDay;
+      SaveSteps(true);
+    }
+  } else {
+    savedStepsEpochDay = todayDay;
+  }
+
+  lastSavedToday = motionController.NbSteps(Controllers::MotionController::Days::Today);
+  lastSavedYesterday = motionController.NbSteps(Controllers::MotionController::Days::Yesterday);
+  lastStepsSaveTick = xTaskGetTickCount();
+}
+
+void SystemTask::SaveSteps(bool force) {
+  const uint32_t today = motionController.NbSteps(Controllers::MotionController::Days::Today);
+  const uint32_t yesterday = motionController.NbSteps(Controllers::MotionController::Days::Yesterday);
+  if (!force && today == lastSavedToday && yesterday == lastSavedYesterday) {
+    return;
+  }
+
+  const uint32_t day = (savedStepsEpochDay != 0) ? savedStepsEpochDay : CurrentStepsEpochDay();
+  StepsSaveData data {kStepsSaveMagic, day, today, yesterday, 0};
+  data.checksum = StepsChecksum(data);
+
+  const bool needWakeSpi = (state == SystemTaskState::Sleeping);
+  if (needWakeSpi) {
+    spi.Wakeup();
+    spiNorFlash.Wakeup();
+  }
+
+  lfs_file_t file;
+  if (fs.FileOpen(&file, kStepsSavePath, LFS_O_RDWR | LFS_O_CREAT | LFS_O_TRUNC) == LFS_ERR_OK) {
+    fs.FileWrite(&file, reinterpret_cast<const uint8_t*>(&data), sizeof(data));
+    fs.FileClose(&file);
+    savedStepsEpochDay = day;
+    lastSavedToday = today;
+    lastSavedYesterday = yesterday;
+    lastStepsSaveTick = xTaskGetTickCount();
+  }
+
+  if (needWakeSpi) {
+    if (BootloaderVersion::IsValid()) {
+      spiNorFlash.Sleep();
+    }
+    spi.Sleep();
+  }
+}
+
+void SystemTask::ReconcileStepsDate() {
+  const uint32_t todayDay = CurrentStepsEpochDay();
+  if (todayDay == 0) {
+    return;
+  }
+  if (savedStepsEpochDay == 0) {
+    savedStepsEpochDay = todayDay;
+    SaveSteps(true);
+    return;
+  }
+  if (todayDay == savedStepsEpochDay) {
+    return;
+  }
+  motionSensor.ResetStepCounter();
+  if (todayDay == savedStepsEpochDay + 1u) {
+    motionController.AdvanceDay();
+  } else {
+    motionController.RestoreSteps(0, 0);
+  }
+  savedStepsEpochDay = todayDay;
+  SaveSteps(true);
+}
+#endif
 
 void SystemTask::PushMessage(System::Messages msg) {
   if (in_isr()) {
