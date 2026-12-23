@@ -125,6 +125,19 @@ namespace Pinetime {
         return tempsVersion;
       }
 
+      bool HasSolarSync() const {
+        return hasSolarSync;
+      }
+      int16_t GetSolarLatX10() const {
+        return solarLatX10;
+      }
+      int16_t GetSolarOffsetMin() const {
+        return solarOffsetMin;
+      }
+      uint32_t GetSolarVersion() const {
+        return solarVersion;
+      }
+
       const uint8_t* GetMfgAdvData() const {
         return mfgAdvData.data();
       }
@@ -184,6 +197,10 @@ namespace Pinetime {
       uint32_t switchesVersion = 1;
       uint32_t thermostatVersion = 1;
       uint32_t tempsVersion = 1;
+      int16_t solarLatX10 = 460;
+      int16_t solarOffsetMin = 0;
+      bool hasSolarSync = false;
+      uint32_t solarVersion = 0;
     };
   }
 }

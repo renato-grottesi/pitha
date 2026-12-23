@@ -8,6 +8,7 @@
 #include "displayapp/screens/Breathe.h"
 #include "displayapp/screens/Lucid.h"
 #include "displayapp/screens/BubbleLevel.h"
+#include "displayapp/screens/SolarCompass.h"
 #include "displayapp/screens/Calculator.h"
 #include "displayapp/screens/CookingTimer.h"
 #include "displayapp/screens/Dice.h"

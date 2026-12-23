@@ -156,7 +156,8 @@ namespace Pinetime::Controllers {
     void OnHeartRateSample(uint16_t bpmTenth);
 
     // Loads up to maxCount newest valid night records (within 96 days). Call only when SPI awake.
-    size_t LoadRecentNights(NightRecord* outBuf, size_t maxCount);
+    // If outDvPct is non-null, fills each slot with rounded % deviation of avgHr vs all earlier valid nights (-128 = unavailable).
+    size_t LoadRecentNights(NightRecord* outBuf, size_t maxCount, int8_t* outDvPct = nullptr);
 
     // State getters
     bool IsSleeping() const {

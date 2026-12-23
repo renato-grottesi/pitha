@@ -268,6 +268,7 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
   //    [0x04, target_c, cur_temp_lo, cur_temp_hi]
   //    [0x05, offset, count, totalCount, (day, hour, tempC, icon) * count]
   //    [0x06, curTempX10_lo, curTempX10_hi, icon, sunrise_lo, sunrise_hi, sunset_lo, sunset_hi, location...]
+  //    [0x07, latX10_lo, latX10_hi, solarOffsetMin_lo, solarOffsetMin_hi]
   const uint8_t pktType = data[0];
   if (pktType == 0x01 && len >= 4) {
     bool changed = false;
@@ -362,6 +363,13 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
     const char* loc = (len > 8) ? reinterpret_cast<const char*>(data + 8) : nullptr;
     const auto locLen = static_cast<uint8_t>((len > 8) ? (len - 8) : 0);
     weatherService->SetFromHomeAssistant(curTempX10, iconId, sunriseMin, sunsetMin, loc, locLen);
+  } else if (pktType == 0x07 && len >= 5) {
+    const auto rawLat = static_cast<int16_t>(static_cast<uint16_t>(data[1]) | (static_cast<uint16_t>(data[2]) << 8));
+    const auto rawOff = static_cast<int16_t>(static_cast<uint16_t>(data[3]) | (static_cast<uint16_t>(data[4]) << 8));
+    solarLatX10 = std::clamp<int16_t>(rawLat, -800, 800);
+    solarOffsetMin = std::clamp<int16_t>(rawOff, -720, 720);
+    hasSolarSync = true;
+    ++solarVersion;
   }
 }
 

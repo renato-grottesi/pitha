@@ -1155,6 +1155,23 @@ class PineTimeCoordinator:
         self._last_weather_sync_monotonic = time.monotonic()
         return True
 
+    async def async_sync_solar_to_watch(self, force: bool = False) -> bool:
+        """Push Home Assistant latitude + active solar/DST offset (packet 0x07) to the watch."""
+        if not self._client or not self._client.is_connected:
+            return False
+
+        lat = float(self.hass.config.latitude)
+        lon = float(self.hass.config.longitude)
+        utc_offset = dt_util.now().utcoffset()
+        utc_offset_min = (
+            utc_offset.total_seconds() / 60.0 if utc_offset is not None else 0.0
+        )
+        # solar_offset_min = 4 * lon_deg - utc_offset_min handles longitude & summer DST
+        lat_x10 = max(-800, min(800, round(lat * 10.0)))
+        solar_offset_min = max(-720, min(720, round(4.0 * lon - utc_offset_min)))
+        pkt = struct.pack("<Bhh", 0x07, lat_x10, solar_offset_min)
+        return await self.async_write_watch_state(pkt, slot_key="SOLAR", force=force)
+
     async def async_sync_all_to_watch(
         self, force: bool = True, screen_id: int | None = None
     ) -> None:
@@ -1239,3 +1256,7 @@ class PineTimeCoordinator:
         if screen_id in (None, 0, 5):
             if not await self.async_sync_weather_to_watch(force=force):
                 return
+
+        # 6. Sync location latitude + solar/DST offset for Solar Compass (packet 0x07)
+        if screen_id in (None, 0, 5):
+            await self.async_sync_solar_to_watch(force=force)

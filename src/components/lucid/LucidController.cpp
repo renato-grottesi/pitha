@@ -282,7 +282,7 @@ void LucidController::PruneOldNights(uint32_t todayDay) {
   pendingSaveFlags &= static_cast<uint8_t>(~kSavePrune);
 }
 
-size_t LucidController::LoadRecentNights(NightRecord* outBuf, size_t maxCount) {
+size_t LucidController::LoadRecentNights(NightRecord* outBuf, size_t maxCount, int8_t* outDvPct) {
   if (outBuf == nullptr || maxCount == 0 || !storageInitialized) {
     return 0;
   }
@@ -299,7 +299,12 @@ size_t LucidController::LoadRecentNights(NightRecord* outBuf, size_t maxCount) {
   const uint32_t today = CurrentEpochDay();
   const uint32_t cutoff = (today > kMaxHistoryDays) ? (today - kMaxHistoryDays) : 0;
   size_t found = 0;
-  for (uint16_t i = 0; i < kMaxHistoryDays && found < maxCount; ++i) {
+  uint32_t totalAvgSum = 0;
+  uint16_t totalAvgCount = 0;
+  for (uint16_t i = 0; i < kMaxHistoryDays; ++i) {
+    if (outDvPct == nullptr && found >= maxCount) {
+      break;
+    }
     const uint16_t slot = static_cast<uint16_t>((hh.writeIdx + kMaxHistoryDays - 1U - i) % kMaxHistoryDays);
     const uint32_t offset = static_cast<uint32_t>(sizeof(HistFileHeader) + slot * sizeof(NightRecord));
     NightRecord rec {};
@@ -313,9 +318,37 @@ size_t LucidController::LoadRecentNights(NightRecord* outBuf, size_t maxCount) {
     if (cutoff != 0 && rec.epochDay != 0 && rec.epochDay < cutoff) {
       continue;
     }
-    outBuf[found++] = rec;
+    if (rec.avgHr > 0) {
+      totalAvgSum += rec.avgHr;
+      totalAvgCount++;
+    }
+    if (found < maxCount) {
+      outBuf[found++] = rec;
+    }
   }
   filesystem.FileClose(&hf);
+
+  if (outDvPct != nullptr) {
+    uint32_t priorSum = totalAvgSum;
+    uint16_t priorCount = totalAvgCount;
+    for (size_t i = 0; i < found; ++i) {
+      const uint8_t curAvg = outBuf[i].avgHr;
+      if (curAvg > 0 && priorCount > 0) {
+        priorSum -= curAvg;
+        priorCount--;
+        if (priorCount > 0 && priorSum > 0) {
+          const int32_t diff = static_cast<int32_t>(curAvg) * priorCount - static_cast<int32_t>(priorSum);
+          const int32_t half = static_cast<int32_t>(priorSum / 2U);
+          const int32_t pct = (diff * 100 + (diff >= 0 ? half : -half)) / static_cast<int32_t>(priorSum);
+          outDvPct[i] = static_cast<int8_t>(std::clamp<int32_t>(pct, -99, 99));
+        } else {
+          outDvPct[i] = -128;
+        }
+      } else {
+        outDvPct[i] = -128;
+      }
+    }
+  }
   return found;
 }
 

@@ -35,6 +35,7 @@
 #include "displayapp/screens/CookingTimer.h"
 #include "displayapp/screens/Breathe.h"
 #include "displayapp/screens/Lucid.h"
+#include "displayapp/screens/SolarCompass.h"
 
 #include "drivers/Cst816s.h"
 #include "drivers/St7789.h"
@@ -468,6 +469,7 @@ void DisplayApp::Refresh() {
         }
         breatheController.FlushPendingSave();
         lucidController.FlushPendingSave();
+        Screens::SolarCompass::FlushHaSync(controllers.haService, filesystem);
         if (canReturnToClockOnWake && (xTaskGetTickCount() - sleepEntryTick) >= pdMS_TO_TICKS(60000)) {
           LoadScreen(Apps::Clock, DisplayApp::FullRefreshDirections::None);
           appStackDirections.Reset();

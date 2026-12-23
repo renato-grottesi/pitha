@@ -385,6 +385,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Pomodoro.cpp
         displayapp/screens/CookingTimer.cpp
         displayapp/screens/BubbleLevel.cpp
+        displayapp/screens/SolarCompass.cpp
         displayapp/screens/HomeAssistantLights.cpp
         displayapp/screens/HomeAssistantSwitches.cpp
         displayapp/screens/HomeAssistantThermostat.cpp

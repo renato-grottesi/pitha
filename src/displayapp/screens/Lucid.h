@@ -27,6 +27,7 @@ namespace Pinetime::Applications {
     private:
       enum class View : uint8_t {
         Main = 0,
+        Checks,
         RealityCheck,
         AwakeCheck,
         MorningSummary,
@@ -37,6 +38,7 @@ namespace Pinetime::Applications {
       void LoadLogEntries();
 
       void DrawMain(const lv_area_t* clipArea);
+      void DrawChecks(const lv_area_t* clipArea);
       void DrawRealityCheck(const lv_area_t* clipArea);
       void DrawAwakeCheck(const lv_area_t* clipArea);
       void DrawMorningSummary(const lv_area_t* clipArea);
@@ -55,6 +57,7 @@ namespace Pinetime::Applications {
       uint16_t lastSleepMin = 0;
 
       std::array<Controllers::LucidController::NightRecord, 5> recentNights {};
+      std::array<int8_t, 5> recentDvPct {};
       uint8_t recentCount = 0;
     };
   }
