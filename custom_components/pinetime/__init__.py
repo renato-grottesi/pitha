@@ -17,18 +17,21 @@ from bleak_retry_connector import (
     establish_connection,
 )
 
+import voluptuous as vol
+
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_ADDRESS,
+    EVENT_CALL_SERVICE,
     EVENT_HOMEASSISTANT_STOP,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, ServiceCall, State, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import (
     async_call_later,
@@ -39,6 +42,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ANS_NEW_ALERT_UUID,
     BATTERY_LEVEL_UUID,
     CMD_LIGHT,
     CMD_REFRESH,
@@ -66,7 +70,11 @@ from .const import (
     WEATHER_UPDATE_INTERVAL_SECONDS,
 )
 from .metrics import (
+    ANS_CATEGORY_CALL,
+    ANS_CATEGORY_SIMPLE_ALERT,
     epoch_day_to_iso,
+    format_ans_alert,
+    is_silent_mobile_command,
     parse_breathe_dat,
     parse_lucid_header_dat,
     parse_lucid_hist_dat,
@@ -140,6 +148,35 @@ def _kelvin_to_pct_mired_interp(kelvin: int, min_k: int, max_k: int) -> int:
     return max(0, min(100, pct))
 
 
+SERVICE_NOTIFY = "notify"
+NOTIFY_SERVICE_SCHEMA = vol.Schema(
+    {
+        vol.Required("message"): str,
+        vol.Optional("title", default=""): str,
+        vol.Optional("category", default="simple"): vol.In(["simple", "call"]),
+        vol.Optional("address"): str,
+    }
+)
+
+
+async def _async_handle_notify_service(call: ServiceCall) -> None:
+    """Handle pinetime.notify service calls."""
+    title = str(call.data.get("title") or "")
+    message = str(call.data.get("message") or "")
+    cat_name = str(call.data.get("category") or "simple")
+    category = ANS_CATEGORY_CALL if cat_name == "call" else ANS_CATEGORY_SIMPLE_ALERT
+    target_addr = call.data.get("address")
+    target_norm = str(target_addr).strip().upper() if target_addr else None
+
+    coordinators: dict[str, PineTimeCoordinator] = call.hass.data.get(DOMAIN, {})
+    for coord in list(coordinators.values()):
+        if not isinstance(coord, PineTimeCoordinator):
+            continue
+        if target_norm and coord.address != target_norm:
+            continue
+        await coord.async_send_notification(title, message, category=category)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up PineTime Smartwatch from a config entry."""
     address: str = entry.data[CONF_ADDRESS].upper()
@@ -148,6 +185,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await coordinator.async_start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if not hass.services.has_service(DOMAIN, SERVICE_NOTIFY):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_NOTIFY,
+            _async_handle_notify_service,
+            schema=NOTIFY_SERVICE_SCHEMA,
+        )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_options))
     return True
@@ -164,6 +209,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         coordinator: PineTimeCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
         await coordinator.async_stop()
+        if not hass.data.get(DOMAIN) and hass.services.has_service(
+            DOMAIN, SERVICE_NOTIFY
+        ):
+            hass.services.async_remove(DOMAIN, SERVICE_NOTIFY)
     return unload_ok
 
 
@@ -239,6 +288,7 @@ class PineTimeCoordinator:
         self._unsub_bluetooth: Callable[[], None] | None = None
         self._unsub_state_listeners: Callable[[], None] | None = None
         self._unsub_watchdog: Callable[[], None] | None = None
+        self._unsub_call_service: Callable[[], None] | None = None
         self._unsub_stop: Callable[[], None] | None = None
 
     def get_light_name(self, idx: int) -> str:
@@ -288,6 +338,9 @@ class PineTimeCoordinator:
 
         self._unsub_stop = self.hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._async_on_ha_stop
+        )
+        self._unsub_call_service = self.hass.bus.async_listen(
+            EVENT_CALL_SERVICE, self._async_on_call_service
         )
 
         # Periodic 60s watchdog so we recover cleanly if BlueZ drops without advertisements
@@ -348,6 +401,9 @@ class PineTimeCoordinator:
         if self._unsub_watchdog:
             self._unsub_watchdog()
             self._unsub_watchdog = None
+        if self._unsub_call_service:
+            self._unsub_call_service()
+            self._unsub_call_service = None
         if self._unsub_stop:
             self._unsub_stop()
             self._unsub_stop = None
@@ -1243,6 +1299,67 @@ class PineTimeCoordinator:
         solar_offset_min = max(-720, min(720, round(4.0 * lon - utc_offset_min)))
         pkt = struct.pack("<Bhh", 0x07, lat_x10, solar_offset_min)
         return await self.async_write_watch_state(pkt, slot_key="SOLAR", force=force)
+
+    @callback
+    def _async_on_call_service(self, event: Event) -> None:
+        """Mirror phone and persistent notifications to the watch automatically."""
+        if self._Stopping or not self.connected:
+            return
+        domain = str(event.data.get("domain") or "")
+        service = str(event.data.get("service") or "")
+        service_data = event.data.get("service_data")
+        if not isinstance(service_data, dict):
+            return
+
+        if domain == "persistent_notification" and service == "create":
+            if not self.entry.options.get("forward_persistent_notifications", True):
+                return
+            message = str(service_data.get("message") or "").strip()
+            if not message:
+                return
+            title = str(service_data.get("title") or "Home Assistant")
+            self.hass.async_create_task(self.async_send_notification(title, message))
+            return
+
+        if domain == "notify" and (
+            service == "notify" or service.startswith("mobile_app_")
+        ):
+            if not self.entry.options.get("forward_phone_notifications", True):
+                return
+            message = str(service_data.get("message") or "").strip()
+            if is_silent_mobile_command(message):
+                return
+            title = str(service_data.get("title") or "Home Assistant")
+            self.hass.async_create_task(self.async_send_notification(title, message))
+
+    async def async_send_notification(
+        self,
+        title: str,
+        message: str,
+        category: int = ANS_CATEGORY_SIMPLE_ALERT,
+    ) -> bool:
+        """Write a New Alert packet to PineTime ANS (0x2A46)."""
+        payload = format_ans_alert(title, message, category=category)
+        if payload is None:
+            return False
+        client = self._client
+        if not client or not client.is_connected:
+            _LOGGER.debug("Skipping notification (PineTime disconnected): %s", title)
+            return False
+        if client.services.get_characteristic(ANS_NEW_ALERT_UUID) is None:
+            _LOGGER.debug("PineTime ANS characteristic 0x2A46 not found")
+            return False
+        async with self._write_lock:
+            if not self._client or self._client is not client or not client.is_connected:
+                return False
+            try:
+                await client.write_gatt_char(
+                    ANS_NEW_ALERT_UUID, payload, response=True
+                )
+                return True
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Failed sending notification to PineTime: %s", err)
+                return False
 
     async def async_sync_all_to_watch(
         self, force: bool = True, screen_id: int | None = None

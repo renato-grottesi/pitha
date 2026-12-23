@@ -1,0 +1,34 @@
+notify:
+  name: Send notification
+  description: Send a notification alert to the connected PineTime watch over Bluetooth (ANS 0x2A46).
+  fields:
+    message:
+      name: Message
+      description: Body text shown on the watch (title + message capped to 99 UTF-8 bytes).
+      required: true
+      example: Front door opened
+      selector:
+        text:
+    title:
+      name: Title
+      description: Optional short heading shown above the message.
+      required: false
+      example: Door
+      selector:
+        text:
+    category:
+      name: Category
+      description: Alert category (use call for an incoming call screen).
+      required: false
+      default: simple
+      selector:
+        select:
+          options:
+            - simple
+            - call
+    address:
+      name: Watch MAC address
+      description: Optional MAC address if you have more than one PineTime paired.
+      required: false
+      selector:
+        text:

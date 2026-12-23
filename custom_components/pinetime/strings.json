@@ -63,7 +63,9 @@
           "weather_entity": "Weather Forecast Entity (optional, auto-detected if empty)",
           "weather_location_name": "Weather Location Label (max 12 chars, optional)",
           "remote_entity": "Android TV Remote Entity (optional)",
-          "movie_scene_entity": "TV Movie Ambient Scene (hold Vol Up, optional)"
+          "movie_scene_entity": "TV Movie Ambient Scene (hold Vol Up, optional)",
+          "forward_phone_notifications": "Mirror phone notifications (notify.mobile_app_* / notify.notify) to watch",
+          "forward_persistent_notifications": "Mirror HA persistent notifications to watch"
         }
       }
     }

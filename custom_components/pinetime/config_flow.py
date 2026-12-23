@@ -196,6 +196,20 @@ class PineTimeOptionsFlow(OptionsFlow):
             )
         )
 
+        # Notification mirroring toggles
+        schema_dict[
+            vol.Optional(
+                "forward_phone_notifications",
+                default=bool(opts.get("forward_phone_notifications", True)),
+            )
+        ] = bool
+        schema_dict[
+            vol.Optional(
+                "forward_persistent_notifications",
+                default=bool(opts.get("forward_persistent_notifications", True)),
+            )
+        ] = bool
+
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(schema_dict),

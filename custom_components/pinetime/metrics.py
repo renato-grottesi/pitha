@@ -276,3 +276,60 @@ def parse_lucid_hist_dat(data: bytes) -> list[dict[str, Any]] | None:
             prior_count += 1
 
     return records
+
+
+ANS_CATEGORY_SIMPLE_ALERT = 0x00
+ANS_CATEGORY_CALL = 0x03
+ANS_MAX_PAYLOAD_BYTES = 99  # NotificationManager::MessageSize (100) minus trailing '\0'
+
+_IGNORED_MOBILE_APP_COMMANDS = frozenset(
+    {
+        "clear_notification",
+        "remove_channel",
+        "request_location_update",
+        "update_sensors",
+    }
+)
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> bytes:
+    """Encode text as UTF-8 and truncate cleanly at a character boundary."""
+    if max_bytes <= 0:
+        return b""
+    encoded = text.encode("utf-8", errors="ignore")
+    if len(encoded) <= max_bytes:
+        return encoded
+    return encoded[:max_bytes].decode("utf-8", errors="ignore").encode("utf-8")
+
+
+def is_silent_mobile_command(message: str) -> bool:
+    """Return True for HA Companion App control messages that should not pop up on watch."""
+    lowered = message.strip().lower()
+    if not lowered:
+        return True
+    return lowered in _IGNORED_MOBILE_APP_COMMANDS or lowered.startswith("command_")
+
+
+def format_ans_alert(
+    title: str,
+    message: str,
+    category: int = ANS_CATEGORY_SIMPLE_ALERT,
+) -> bytes | None:
+    """Build a BLE Alert Notification Service (0x2A46) New Alert packet.
+
+    Layout: [category, num_alerts=1, text_info=0, title\\0message] with total
+    text payload <= 99 UTF-8 bytes so InfiniTime never clips a multi-byte char.
+    """
+    clean_title = title.replace("\x00", " ").strip()
+    clean_msg = message.replace("\x00", " ").strip()
+    if not clean_title and not clean_msg:
+        return None
+
+    header = bytes([category & 0xFF, 0x01, 0x00])
+    if clean_title and clean_msg:
+        title_b = _truncate_utf8(clean_title, 28)
+        msg_budget = ANS_MAX_PAYLOAD_BYTES - len(title_b) - 1
+        msg_b = _truncate_utf8(clean_msg, msg_budget)
+        return header + title_b + b"\x00" + msg_b
+    single = clean_msg or clean_title
+    return header + _truncate_utf8(single, ANS_MAX_PAYLOAD_BYTES)
