@@ -11,8 +11,8 @@ namespace {
   constexpr lv_coord_t kMargin = 8;
   constexpr lv_coord_t kGap = 8;
   constexpr lv_coord_t kCellSize = 69; // 8 + 69 + 8 + 69 + 8 + 69 + 9 = 240
-  constexpr uint32_t kMorphStartMs = 500u;
-  constexpr uint32_t kHoldTriggerMs = 1500u;
+  constexpr uint32_t kMorphStartMs = 250u;
+  constexpr uint32_t kHoldTriggerMs = 750u;
 
   constexpr lv_color_t kBg = LV_COLOR_MAKE(0x00, 0x00, 0x00);
   constexpr lv_color_t kWhite = LV_COLOR_MAKE(0xEB, 0xF2, 0xF8);
@@ -25,6 +25,10 @@ namespace {
   constexpr lv_color_t kMuteBright = LV_COLOR_MAKE(0xFF, 0x6E, 0x80);
   constexpr lv_color_t kMuteBg = LV_COLOR_MAKE(0x1C, 0x0C, 0x10);
   constexpr lv_color_t kMuteTrack = LV_COLOR_MAKE(0x40, 0x1A, 0x20);
+  constexpr lv_color_t kAmber = LV_COLOR_MAKE(0xFF, 0xC1, 0x07);
+  constexpr lv_color_t kAmberBright = LV_COLOR_MAKE(0xFF, 0xDF, 0x6B);
+  constexpr lv_color_t kAmberBg = LV_COLOR_MAKE(0x21, 0x18, 0x04);
+  constexpr lv_color_t kAmberTrack = LV_COLOR_MAKE(0x4A, 0x37, 0x08);
   constexpr lv_color_t kBorderDim = LV_COLOR_MAKE(0x30, 0x36, 0x3E);
   constexpr lv_color_t kBorderMid = LV_COLOR_MAKE(0x3C, 0x44, 0x4E);
   constexpr lv_color_t kBorderBack = LV_COLOR_MAKE(0x48, 0x50, 0x5E);
@@ -190,6 +194,34 @@ namespace {
     }
   }
 
+  void DrawBulbIcon(lv_coord_t cx, lv_coord_t cy, uint8_t scale, const lv_area_t* clip, lv_color_t col) {
+    if (scale == 2) {
+      const lv_area_t globe {static_cast<lv_coord_t>(cx - 8),
+                             static_cast<lv_coord_t>(cy - 10),
+                             static_cast<lv_coord_t>(cx + 8),
+                             static_cast<lv_coord_t>(cy + 6)};
+      DrawBox(globe, clip, col, false, col, LV_RADIUS_CIRCLE, 2);
+      DrawSolidRect(cx - 4, cy + 6, cx + 4, cy + 8, clip, col, 1);
+      DrawLineSeg(cx - 3, cy + 10, cx + 3, cy + 10, clip, col, 2);
+      // Warm glow rays
+      DrawLineSeg(cx, cy - 15, cx, cy - 13, clip, col, 2);
+      DrawLineSeg(cx - 13, cy - 2, cx - 11, cy - 2, clip, col, 2);
+      DrawLineSeg(cx + 11, cy - 2, cx + 13, cy - 2, clip, col, 2);
+      DrawLineSeg(cx - 10, cy - 11, cx - 8, cy - 9, clip, col, 2);
+      DrawLineSeg(cx + 8, cy - 9, cx + 10, cy - 11, clip, col, 2);
+    } else {
+      const lv_area_t globe {static_cast<lv_coord_t>(cx - 3),
+                             static_cast<lv_coord_t>(cy - 5),
+                             static_cast<lv_coord_t>(cx + 3),
+                             static_cast<lv_coord_t>(cy + 1)};
+      DrawBox(globe, clip, col, false, col, LV_RADIUS_CIRCLE, 1);
+      DrawSolidRect(cx - 1, cy + 2, cx + 1, cy + 3, clip, col);
+      DrawLineSeg(cx, cy - 7, cx, cy - 7, clip, col, 1);
+      DrawLineSeg(cx - 5, cy - 2, cx - 5, cy - 2, clip, col, 1);
+      DrawLineSeg(cx + 5, cy - 2, cx + 5, cy - 2, clip, col, 1);
+    }
+  }
+
   void DrawProgressBar(const lv_area_t& a, const lv_area_t* clip, uint16_t permille, lv_color_t track, lv_color_t fill) {
     const lv_coord_t x1 = static_cast<lv_coord_t>(a.x1 + 6);
     const lv_coord_t x2 = static_cast<lv_coord_t>(a.x2 - 6);
@@ -267,7 +299,7 @@ void HomeAssistantTvRemote::InvalidateCell(int8_t cell) {
 }
 
 void HomeAssistantTvRemote::Refresh() {
-  if (pressedCell != 6 && pressedCell != 8) {
+  if (pressedCell != 0 && pressedCell != 6 && pressedCell != 8) {
     return;
   }
   if (holdFired) {
@@ -283,7 +315,8 @@ void HomeAssistantTvRemote::Refresh() {
     holdPermille = 1000;
     holdFired = true;
     motorController.RunUiHaptic(32);
-    haService.SendTvCommand(pressedCell == 6 ? TvButton::Mute : TvButton::Home);
+    const TvButton cmd = (pressedCell == 0) ? TvButton::MovieScene : ((pressedCell == 6) ? TvButton::Mute : TvButton::Home);
+    haService.SendTvCommand(cmd);
     InvalidateCell(pressedCell);
     return;
   }
@@ -333,8 +366,15 @@ lv_design_res_t HomeAssistantTvRemote::OnDesign(const lv_area_t* clipArea, lv_de
       const int8_t dir = (i == 1) ? 0 : ((i == 3) ? 1 : ((i == 5) ? 2 : 3));
       DrawChevron(cx, cy, dir, clipArea, kCyan);
     } else if (i == 0) {
-      DrawBox(b, clipArea, isPressed ? kPressFill : kBg, isPressed, isPressed ? kWhite : kBorderDim, 10, 1);
-      DrawVolIcon(cx, cy, true, clipArea, kWhite);
+      if (isPressed && morphShown) {
+        DrawBox(b, clipArea, kAmberBg, true, kAmber, 10, 2);
+        DrawProgressBar(b, clipArea, holdPermille, kAmberTrack, kAmber);
+        DrawBulbIcon(cx, cy - 3, 2, clipArea, kAmberBright);
+      } else {
+        DrawBox(b, clipArea, isPressed ? kPressFill : kBg, isPressed, isPressed ? kWhite : kBorderDim, 10, 1);
+        DrawVolIcon(cx, cy - 3, true, clipArea, kWhite);
+        DrawBulbIcon(static_cast<lv_coord_t>(b.x1 + 14), static_cast<lv_coord_t>(b.y2 - 12), 1, clipArea, kMini);
+      }
     } else if (i == 6) {
       if (isPressed && morphShown) {
         DrawBox(b, clipArea, kMuteBg, true, kMute, 10, 2);

@@ -41,6 +41,7 @@ namespace Pinetime {
       CookingTimer,
       BubbleLevel,
       SolarCompass,
+      Tabletop,
       TimeMenu,
       GamesMenu,
       ExerciseMenu,
@@ -100,13 +101,13 @@ namespace Pinetime {
 
     using UserAppTypes = TypeList<@USERAPP_TYPES@>;
     using TimeAppTypes = TypeList<Apps::Pomodoro, Apps::StopWatch, Apps::Alarm, Apps::Timer, Apps::CookingTimer>;
-    using GameAppTypes = TypeList<Apps::Paddle, Apps::Twos, Apps::Dice, Apps::Breakout, Apps::Yahtzee>;
+    using GameAppTypes = TypeList<Apps::Paddle, Apps::Twos, Apps::Breakout, Apps::Yahtzee>;
 #ifdef PINETIME_ENABLE_HR_CAL
     using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps, Apps::Breathe, Apps::Lucid, Apps::HeartRateCal>;
 #else
     using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps, Apps::Breathe, Apps::Lucid>;
 #endif
-    using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel, Apps::SolarCompass, Apps::HaBtRestart>;
+    using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel, Apps::SolarCompass, Apps::Tabletop, Apps::HaBtRestart>;
     using HomeAssistantAppTypes =
       TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::Weather, Apps::HaTvRemote>;
 

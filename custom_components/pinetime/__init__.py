@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 import struct
 import time
@@ -35,6 +35,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -47,14 +48,29 @@ from .const import (
     CTS_CURRENT_TIME_UUID,
     DOMAIN,
     EVENT_PINETIME_COMMAND,
+    EVENT_PINETIME_MEDITATION,
+    EVENT_PINETIME_SLEEP,
+    EVENT_PINETIME_STEPS,
+    FS_TRANSFER_CHAR_UUID,
     HA_CMD_CHAR_UUID,
     HA_STATE_CHAR_UUID,
+    HEART_RATE_CHAR_UUID,
+    METRICS_SYNC_INTERVAL_SECONDS,
+    STEP_COUNT_CHAR_UUID,
+    TV_MOVIE_SCENE_CODE,
     TV_REMOTE_COMMANDS,
     LIGHT_NAMES,
     SWITCH_NAMES,
     TEMP_DEFAULT_NAMES,
     WEATHER_CONDITION_MAP,
     WEATHER_UPDATE_INTERVAL_SECONDS,
+)
+from .metrics import (
+    epoch_day_to_iso,
+    parse_breathe_dat,
+    parse_lucid_header_dat,
+    parse_lucid_hist_dat,
+    parse_steps_dat,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -174,14 +190,34 @@ class PineTimeCoordinator:
         self.thermostat_target: int = 19
         self.thermostat_current: float | None = None
         self.battery_level: int | None = None
+        self.step_count: int | None = None
+        self.heart_rate: int | None = None
+        self.meditation_streak: int | None = None
+        self.meditation_minutes: int | None = None
+        self.last_meditation_score: int | None = None
+        self.last_sleep_min: int | None = None
+        self.last_sleep_avg_hr: int | None = None
+        self.last_sleep_outcome: str | None = None
         self.connected: bool = False
 
         self._client: BleakClient | None = None
         self._connect_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self._cmd_lock = asyncio.Lock()
+        self._fs_lock = asyncio.Lock()
+        self._metrics_sync_lock = asyncio.Lock()
+        self._fs_rx_queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._connect_task: asyncio.Task[None] | None = None
         self._Stopping = False
+
+        addr_norm = address.lower().replace(":", "")
+        self._metrics_store: Store[dict[str, Any]] = Store(
+            hass, 1, f"pinetime_metrics_{addr_norm}"
+        )
+        self._last_step_day: int = 0
+        self._last_breathe_id: int = 0
+        self._last_night_id: int = 0
+        self._last_metrics_sync_monotonic: float = 0.0
 
         # Strict packet ID deduplication so each watch packet ID is processed at most once
         self._processed_seqs: deque[int] = deque(maxlen=256)
@@ -240,6 +276,7 @@ class PineTimeCoordinator:
     async def async_start(self) -> None:
         """Start listening for the PineTime over Bluetooth."""
         self._Stopping = False
+        await self._load_metrics_cursors()
         self._setup_entity_tracking()
 
         self._unsub_bluetooth = bluetooth.async_register_callback(
@@ -280,14 +317,18 @@ class PineTimeCoordinator:
                 self.hass, self.address, connectable=True
             ):
                 self._schedule_connect()
-        elif (
-            self.connected
-            and self._client
-            and self._client.is_connected
-            and time.monotonic() - self._last_weather_sync_monotonic
-            >= WEATHER_UPDATE_INTERVAL_SECONDS
-        ):
-            self.hass.async_create_task(self.async_sync_weather_to_watch(force=False))
+        elif self.connected and self._client and self._client.is_connected:
+            now_mono = time.monotonic()
+            if (
+                now_mono - self._last_weather_sync_monotonic
+                >= WEATHER_UPDATE_INTERVAL_SECONDS
+            ):
+                self.hass.async_create_task(self.async_sync_weather_to_watch(force=False))
+            if (
+                now_mono - self._last_metrics_sync_monotonic
+                >= METRICS_SYNC_INTERVAL_SECONDS
+            ):
+                self.hass.async_create_task(self.async_sync_metrics_from_watch())
 
     async def async_stop(self) -> None:
         """Disconnect and clean up callbacks."""
@@ -523,6 +564,9 @@ class PineTimeCoordinator:
                 # 3. Push current Home Assistant states, names & temperatures to the watch
                 await self.async_sync_all_to_watch(force=True)
                 self._notify_listeners()
+
+                # 4. Pull live metrics & LittleFS health history and sync new rows to Google Sheets
+                self.hass.async_create_task(self.async_sync_metrics_from_watch())
 
             except Exception as err:  # noqa: BLE001
                 if isinstance(err, _GattCacheError):
@@ -836,6 +880,34 @@ class PineTimeCoordinator:
         elif cmd_type == CMD_REFRESH:
             if time.monotonic() >= self._ignore_state_changes_until:
                 await self.async_sync_all_to_watch(force=False, screen_id=arg1)
+
+        elif cmd_type == CMD_TV_REMOTE and arg1 == TV_MOVIE_SCENE_CODE:
+            self.hass.bus.async_fire(
+                EVENT_PINETIME_COMMAND,
+                {
+                    "address": self.address,
+                    "type": "tv_remote",
+                    "command": "MOVIE_SCENE",
+                    "code": arg1,
+                },
+            )
+            scene_ent = self.entry.options.get("movie_scene_entity")
+            if scene_ent and "." in scene_ent:
+                domain = scene_ent.split(".", 1)[0]
+                service = "trigger" if domain == "automation" else "turn_on"
+                try:
+                    await self.hass.services.async_call(
+                        domain,
+                        service,
+                        {"entity_id": scene_ent},
+                        blocking=False,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Failed to trigger movie scene %s: %s",
+                        scene_ent,
+                        err,
+                    )
 
         elif cmd_type == CMD_TV_REMOTE and arg1 in TV_REMOTE_COMMANDS:
             tv_cmd = TV_REMOTE_COMMANDS[arg1]
@@ -1260,3 +1332,335 @@ class PineTimeCoordinator:
         # 6. Sync location latitude + solar/DST offset for Solar Compass (packet 0x07)
         if screen_id in (None, 0, 5):
             await self.async_sync_solar_to_watch(force=force)
+
+    async def _load_metrics_cursors(self) -> None:
+        """Load persisted Google Sheets deduplication cursors."""
+        try:
+            stored = await self._metrics_store.async_load()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not load PineTime metrics cursors: %s", err)
+            return
+        if isinstance(stored, dict):
+            self._last_step_day = int(stored.get("last_step_day", 0) or 0)
+            self._last_breathe_id = int(stored.get("last_breathe_id", 0) or 0)
+            self._last_night_id = int(stored.get("last_night_id", 0) or 0)
+
+    async def _save_metrics_cursors(self) -> None:
+        """Persist Google Sheets deduplication cursors."""
+        try:
+            await self._metrics_store.async_save(
+                {
+                    "last_step_day": self._last_step_day,
+                    "last_breathe_id": self._last_breathe_id,
+                    "last_night_id": self._last_night_id,
+                }
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not save PineTime metrics cursors: %s", err)
+
+    def _get_google_sheets_entry_id(self) -> str | None:
+        """Auto-detect the active google_sheets config entry ID."""
+        entries = self.hass.config_entries.async_entries("google_sheets")
+        for entry in entries:
+            if entry.state.name == "LOADED":
+                return entry.entry_id
+        return entries[0].entry_id if entries else None
+
+    async def _async_append_sheet(
+        self, entry_id: str, worksheet: str, row: dict[str, Any]
+    ) -> bool:
+        """Append a row to a Google Sheet tab; return True only on success."""
+        try:
+            await self.hass.services.async_call(
+                "google_sheets",
+                "append_sheet",
+                {
+                    "config_entry": entry_id,
+                    "worksheet": worksheet,
+                    "data": row,
+                },
+                blocking=True,
+            )
+            return True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Failed appending row to Google Sheet tab '%s' "
+                "(ensure tabs 'Steps', 'Meditations', and 'Sleep' exist): %s",
+                worksheet,
+                err,
+            )
+            return False
+
+    def _on_fs_notify(self, _sender: Any, data: bytearray) -> None:
+        """Buffer FSService READ_DATA notifications."""
+        self._fs_rx_queue.put_nowait(bytes(data))
+
+    async def _wait_fs_chunk(self, expected_offset: int, timeout: float) -> bytes | None:
+        """Wait for the FSService READ_DATA response matching expected_offset."""
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                pkt = await asyncio.wait_for(self._fs_rx_queue.get(), timeout=remaining)
+            except asyncio.TimeoutError:
+                return None
+            if len(pkt) < 16 or pkt[0] != 0x11:
+                continue
+            _cmd, _status, _pad, chunkoff, _totallen, _chunklen = struct.unpack_from(
+                "<BBHIII", pkt, 0
+            )
+            if chunkoff == expected_offset:
+                return pkt
+
+    async def async_read_watch_file(
+        self, path: str, timeout: float = 6.0
+    ) -> bytes | None:
+        """Read a LittleFS file from PineTime via FSService (0xFEBB).
+
+        Returns raw bytes on success, b"" for empty files, or None if missing/unavailable.
+        """
+        async with self._fs_lock:
+            client = self._client
+            if not client or not client.is_connected:
+                return None
+            if client.services.get_characteristic(FS_TRANSFER_CHAR_UUID) is None:
+                return None
+
+            while not self._fs_rx_queue.empty():
+                try:
+                    self._fs_rx_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+
+            subscribed = False
+            try:
+                await client.start_notify(FS_TRANSFER_CHAR_UUID, self._on_fs_notify)
+                subscribed = True
+
+                path_b = path.encode("utf-8")
+                read_hdr = struct.pack("<BBHII", 0x10, 0, len(path_b), 0, 128) + path_b
+                async with self._write_lock:
+                    if not self._client or self._client is not client or not client.is_connected:
+                        return None
+                    await client.write_gatt_char(
+                        FS_TRANSFER_CHAR_UUID, read_hdr, response=True
+                    )
+
+                pkt = await self._wait_fs_chunk(0, timeout)
+                if pkt is None:
+                    _LOGGER.debug("Timed out reading %s from PineTime", path)
+                    return None
+
+                _cmd, status, _pad, _off, totallen, chunklen = struct.unpack_from(
+                    "<BBHIII", pkt, 0
+                )
+                if status != 1:
+                    return None
+
+                buf = bytearray(pkt[16 : 16 + chunklen])
+                while len(buf) < totallen:
+                    next_off = len(buf)
+                    pacing = struct.pack("<BBHII", 0x12, 0, 0, next_off, 128)
+                    async with self._write_lock:
+                        if (
+                            not self._client
+                            or self._client is not client
+                            or not client.is_connected
+                        ):
+                            return None
+                        await client.write_gatt_char(
+                            FS_TRANSFER_CHAR_UUID, pacing, response=True
+                        )
+                    pkt = await self._wait_fs_chunk(next_off, timeout)
+                    if pkt is None:
+                        _LOGGER.debug(
+                            "Timed out reading %s at offset %d/%d",
+                            path,
+                            next_off,
+                            totallen,
+                        )
+                        return None
+                    _cmd, status, _pad, _off, _total, chunklen = struct.unpack_from(
+                        "<BBHIII", pkt, 0
+                    )
+                    if status != 1 or chunklen == 0:
+                        break
+                    buf.extend(pkt[16 : 16 + chunklen])
+
+                if len(buf) < totallen:
+                    return None
+                return bytes(buf[:totallen])
+            except BleakError as err:
+                _LOGGER.debug("FS read of %s unavailable or denied: %s", path, err)
+                return None
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Unexpected error reading %s from PineTime: %s", path, err)
+                return None
+            finally:
+                if subscribed and client.is_connected:
+                    try:
+                        await client.stop_notify(FS_TRANSFER_CHAR_UUID)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+    async def async_sync_metrics_from_watch(self) -> None:
+        """Read live metrics and LittleFS logs, update sensors, and append to Google Sheets."""
+        if self._Stopping or self._metrics_sync_lock.locked():
+            return
+        client = self._client
+        if not client or not client.is_connected:
+            return
+
+        async with self._metrics_sync_lock:
+            client = self._client
+            if self._Stopping or not client or not client.is_connected:
+                return
+
+            # 1. Read live BLE characteristics (battery, steps, heart rate)
+            try:
+                bat_bytes = await client.read_gatt_char(BATTERY_LEVEL_UUID)
+                if bat_bytes:
+                    self.battery_level = int(bat_bytes[0])
+            except Exception:  # noqa: BLE001
+                pass
+
+            try:
+                step_bytes = await client.read_gatt_char(STEP_COUNT_CHAR_UUID)
+                if step_bytes and len(step_bytes) >= 4:
+                    self.step_count = struct.unpack_from("<I", step_bytes, 0)[0]
+            except Exception:  # noqa: BLE001
+                pass
+
+            try:
+                hr_bytes = await client.read_gatt_char(HEART_RATE_CHAR_UUID)
+                if hr_bytes and len(hr_bytes) >= 2:
+                    if (hr_bytes[0] & 1) == 0:
+                        bpm = int(hr_bytes[1])
+                    elif len(hr_bytes) >= 3:
+                        bpm = struct.unpack_from("<H", hr_bytes, 1)[0]
+                    else:
+                        bpm = 0
+                    if bpm > 0:
+                        self.heart_rate = bpm
+            except Exception:  # noqa: BLE001
+                pass
+
+            # 2. Read LittleFS files sequentially (FSService holds one active filepath)
+            steps_raw = await self.async_read_watch_file("/steps.dat")
+            breathe_raw = await self.async_read_watch_file("/breathe.dat")
+            lucid_hdr_raw = await self.async_read_watch_file("/lucid.dat")
+            lucid_hist_raw = await self.async_read_watch_file("/lucid_hist.dat")
+
+            steps_data = parse_steps_dat(steps_raw) if steps_raw else None
+            breathe_data = parse_breathe_dat(breathe_raw) if breathe_raw else None
+            lucid_hdr = parse_lucid_header_dat(lucid_hdr_raw) if lucid_hdr_raw else None
+            lucid_records = parse_lucid_hist_dat(lucid_hist_raw) if lucid_hist_raw else None
+
+            if breathe_data is not None:
+                self.meditation_streak = breathe_data["current_streak"]
+                self.meditation_minutes = breathe_data["total_minutes"]
+                if breathe_data["records"]:
+                    self.last_meditation_score = breathe_data["records"][-1]["calm_score"]
+
+            if lucid_records:
+                latest_night = lucid_records[-1]
+                self.last_sleep_min = latest_night["sleep_min"]
+                self.last_sleep_avg_hr = latest_night["avg_hr"] or None
+                self.last_sleep_outcome = latest_night["outcome"]
+
+            self._notify_listeners()
+            self._last_metrics_sync_monotonic = time.monotonic()
+
+            # 3. Append deduplicated rows to Google Sheets when integration is configured
+            sheets_entry_id = self._get_google_sheets_entry_id()
+            if sheets_entry_id is None:
+                _LOGGER.debug(
+                    "google_sheets integration not loaded; updated HA sensors only"
+                )
+                return
+
+            now_local = dt_util.now()
+            today_epoch_day = (now_local.date() - date(1970, 1, 1)).days
+
+            if steps_data is not None and steps_data["epoch_day"] > 0:
+                ep_day = steps_data["epoch_day"]
+                if ep_day > self._last_step_day:
+                    y_steps = steps_data["yesterday_steps"]
+                    if y_steps > 0:
+                        row = {
+                            "date": epoch_day_to_iso(ep_day - 1),
+                            "steps": y_steps,
+                        }
+                        if await self._async_append_sheet(sheets_entry_id, "Steps", row):
+                            self.hass.bus.async_fire(EVENT_PINETIME_STEPS, row)
+                            self._last_step_day = ep_day
+                            await self._save_metrics_cursors()
+                    else:
+                        self._last_step_day = ep_day
+                        await self._save_metrics_cursors()
+
+            if breathe_data is not None:
+                cur_streak = breathe_data["current_streak"]
+                for rec in breathe_data["records"]:
+                    if rec["session_id"] <= self._last_breathe_id:
+                        continue
+                    row = {
+                        "date": rec["date"],
+                        "mode": rec["mode"],
+                        "duration_s": rec["duration_s"],
+                        "cycles": rec["cycles"],
+                        "start_hr": rec["start_hr"],
+                        "end_hr": rec["end_hr"],
+                        "min_hr": rec["min_hr"],
+                        "avg_hr": rec["avg_hr"],
+                        "sync_pct": rec["sync_pct"],
+                        "calm_score": rec["calm_score"],
+                        "streak": cur_streak,
+                    }
+                    if not await self._async_append_sheet(
+                        sheets_entry_id, "Meditations", row
+                    ):
+                        break
+                    self.hass.bus.async_fire(
+                        EVENT_PINETIME_MEDITATION,
+                        {"session_id": rec["session_id"], **row},
+                    )
+                    self._last_breathe_id = rec["session_id"]
+                    await self._save_metrics_cursors()
+
+            if lucid_records is not None:
+                for rec in lucid_records:
+                    if rec["night_id"] <= self._last_night_id:
+                        continue
+                    # Hold off uploading a freshly-woken night until outcome is chosen today
+                    if (
+                        lucid_hdr is not None
+                        and lucid_hdr["pending_outcome"]
+                        and rec["night_id"] == lucid_hdr["last_saved_night_id"]
+                        and rec["epoch_day"] == today_epoch_day
+                    ):
+                        break
+                    row = {
+                        "date": rec["date"],
+                        "sleep_min": rec["sleep_min"],
+                        "sleep_hm": rec["sleep_hm"],
+                        "deep_min_hr": rec["deep_min_hr"],
+                        "avg_hr": rec["avg_hr"],
+                        "max_hr": rec["max_hr"],
+                        "dev_pct": "" if rec["dev_pct"] is None else rec["dev_pct"],
+                        "cues_fired": rec["cues_fired"],
+                        "spikes": rec["spikes"],
+                        "dips": rec["dips"],
+                        "outcome": rec["outcome"],
+                        "pulse_ms": rec["pulse_ms"],
+                    }
+                    if not await self._async_append_sheet(sheets_entry_id, "Sleep", row):
+                        break
+                    self.hass.bus.async_fire(
+                        EVENT_PINETIME_SLEEP,
+                        {"night_id": rec["night_id"], **row},
+                    )
+                    self._last_night_id = rec["night_id"]
+                    await self._save_metrics_cursors()

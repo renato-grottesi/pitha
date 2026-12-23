@@ -11,7 +11,7 @@
 #include "displayapp/screens/SolarCompass.h"
 #include "displayapp/screens/Calculator.h"
 #include "displayapp/screens/CookingTimer.h"
-#include "displayapp/screens/Dice.h"
+#include "displayapp/screens/Tabletop.h"
 #include "displayapp/screens/HeartRate.h"
 #ifdef PINETIME_ENABLE_HR_CAL
   #include "displayapp/screens/HeartRateCal.h"

@@ -62,7 +62,8 @@
           "temp_5_sensor": "Temp Slot 6 Sensor",
           "weather_entity": "Weather Forecast Entity (optional, auto-detected if empty)",
           "weather_location_name": "Weather Location Label (max 12 chars, optional)",
-          "remote_entity": "Android TV Remote Entity (optional)"
+          "remote_entity": "Android TV Remote Entity (optional)",
+          "movie_scene_entity": "TV Movie Ambient Scene (hold Vol Up, optional)"
         }
       }
     }

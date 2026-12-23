@@ -189,6 +189,13 @@ class PineTimeOptionsFlow(OptionsFlow):
             selector.EntitySelectorConfig(domain=["remote"], multiple=False)
         )
 
+        # Movie Ambient Scene / Script / Light triggered by holding Volume Up (optional)
+        schema_dict[_opt_entity("movie_scene_entity")] = selector.EntitySelector(
+            selector.EntitySelectorConfig(
+                domain=["scene", "script", "light", "automation"], multiple=False
+            )
+        )
+
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(schema_dict),

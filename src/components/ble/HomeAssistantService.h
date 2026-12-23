@@ -41,6 +41,7 @@ namespace Pinetime {
         Back = 8,
         Mute = 9,
         Home = 10,
+        MovieScene = 11,
       };
 
       struct LightState {

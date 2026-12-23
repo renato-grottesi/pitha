@@ -405,7 +405,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/BatteryInfo.cpp
         displayapp/screens/Steps.cpp
         displayapp/screens/Timer.cpp
-        displayapp/screens/Dice.cpp
+        displayapp/screens/Tabletop.cpp
         displayapp/screens/Breakout.cpp
         displayapp/screens/GameMenu.cpp
         displayapp/screens/Yahtzee.cpp
@@ -649,7 +649,7 @@ set(INCLUDE_FILES
         displayapp/screens/Metronome.h
         displayapp/screens/Motion.h
         displayapp/screens/Timer.h
-        displayapp/screens/Dice.h
+        displayapp/screens/Tabletop.h
         displayapp/screens/Breakout.h
         displayapp/screens/GameMenu.h
         displayapp/screens/Yahtzee.h
