@@ -25,14 +25,33 @@
 
 ## About This Fork
 
-**PITHA** (**P**ineTime **I**nfini**T**ime **H**ome **A**ssistant) extends [InfiniTime 1.16.0](https://github.com/InfiniTimeOrg/InfiniTime) with direct Bluetooth Low Energy (BLE) Home Assistant control, additional watch faces and utilities, accelerometer games, and responsiveness improvements:
+**PITHA** (**P**ineTime **I**nfini**T**ime **H**ome **A**ssistant) extends [InfiniTime 1.16.0](https://github.com/InfiniTimeOrg/InfiniTime) with direct Bluetooth Low Energy (BLE) Home Assistant control, custom animated watch faces, wellness & sleep tools, an offline solar compass, games with persistent saves, and aggressive flash/RAM/performance optimizations:
 
-- **Home Assistant BLE Integration (`custom_components/pinetime`)**: Direct watch-to-Home-Assistant control over BLE without an external ESP32 proxy — control **6 Light Dimmers** (on/off, brightness, color temperature), **6 Switches**, a circular **Thermostat** (target + current °C), a **6-row Temperature Monitor**, plus automatic BLE **Current Time Service** sync.
-- **Quick Shortcuts & Usability**: Double-click the side button from anywhere to open Home Assistant; automatically returns to the watch face 1 minute after sleeping from inactivity.
-- **New Watch Faces**: **Legend**, **Lights**, and **Polygons** (alongside InfiniTime **Digital**), with AOD-aware throttling.
-- **New Utilities & Apps**: **Cooking Timer** (4 independent stove burners with haptic alerts), **Pomodoro** timer, **Bubble Level** (with tap-to-zero calibration), and organized launcher folders (**Time**, **Exercise**, **Games**, **Utilities**, **Home Assistant**).
-- **Games & Persistence**: New accelerometer **Breakout** (8 pixel-art levels, 2-bit damage bricks) and accelerometer **AI Pong**, plus **in-RAM state persistence** for **2048**, **Breakout**, **Pong**, and **Dice**, and **non-disruptive chimes** that vibrate without closing your active app.
-- **Performance & Reliability**: Partial VDB/dirty-rect redraw fixes, BLE sync deduplication, NimBLE `os_mbuf` leak fixes, BMA421 scaling/polling optimizations, and an optional Bluetooth device allow-list.
+- **Home Assistant BLE Integration (`custom_components/pinetime`)**: Direct watch-to-Home-Assistant control over BLE without an external ESP32 proxy — **6 Light Dimmers** (on/off, brightness, color temperature), **6 Switches**, a circular **Thermostat** (target + current °C), a **6-row Temperature Monitor** (auto-hiding empty/`None` slots), a **48-hour Weather Forecast** (location, temperature, conditions, sunrise/sunset), an **Android TV Remote** (3×3 grid with 0.5 s→1.5 s morphing long-press for **Mute** and **Home**), plus automatic BLE **Current Time Service** and **Solar Compass** latitude/DST sync (`0x07`).
+- **At-a-Glance, Shortcuts & Haptics**: Double-click the side button from anywhere to open Home Assistant; **long-press (2 s)** on smart watch faces to open watch face selection with haptic feedback; **swipe right** on smart watch faces for the tappable **At-a-Glance** Bento grid (weather, steps, HR, home temp/lights, meditation streak, alarm, battery, BLE); full **UI haptics** toggle in settings; auto-return to the watch face 1 min after sleeping.
+- **Custom Watch Faces**: **Lava** (2 s smooth morphing digits + seasonal & weather-reactive lava bubbles driven by the 48 h HA forecast), **Lights**, and **Polygons** — smooth, AOD-aware, and optimized for fast frame pacing. *(Watch faces `Legend` and `Digital` remain in source but are excluded from the default build to save flash.)*
+- **Wellness & Sleep Tracking**:
+  - **Breathe**: Resonance, Box, 4-7-8, and Extended modes (4/8/12/16 min) with a synced green breathing circle, background screen-off haptics that always finish the current exhale, live HR & Breath–Heart Sync %, Calm Score, streak, and LittleFS history (`/breathe.dat`).
+  - **Lucid Dreaming Trainer**: Quiet sleep mode (mutes notifications, chimes, UI haptics, and raise-to-wake while preserving the morning backup alarm), daytime reality checks (`09:00–21:00`, `CHECKED` streak), late-REM `6.0 h+` cues (`tap — taaaaaaaap — tap — tapadap!`) with motion abort and outcome self-tuning, auto-wake prompt after `3 h+`, **Good Morning** HR table (`MIN | AVG | MAX | SPIKES | DIPS`), and **Logs** table (`DATE | LEN | CUE | STAT | AVG | DV%`) with 96-day rolling retention in LittleFS.
+- **Utilities & Organized Menus**: **Solar Compass** (true solar azimuth dial keeping the sun at 12 o'clock, BMA421 flat bubble indicator, `NO SUN` rise/set screen below the horizon, automatic HA latitude/DST sync with manual travel override in `/compass.dat`), **Cooking Timer** (4 independent burners), **Pomodoro**, **Bubble Level** (tap-to-zero), and **BT Restart** across organized folders (**Time**, **Exercise**, **Games**, **Utilities**, **Home Assistant**).
+- **Games & Persistent Saves**: **Yahtzee** (Bento Dark, 3 AI levels, 3 swipeable pages), accelerometer **Breakout** (8 levels with sequential unlock), accelerometer **AI Pong**, **2048**, and **Dice** — all with **New / Continue** menus and high-score/save persistence in LittleFS. **Daily step counts** also persist across midnight rollovers and firmware reflashes (`/steps.dat`).
+- **Performance & Footprint**: Link-time optimization (`-flto=auto`), targeted `-Os` tuning on cold paths and UI screens, collapsed LUT/integer rendering for **Lava** and **Polygons**, partial VDB/heap fixes, BLE sync deduplication, NimBLE `os_mbuf` leak fixes, non-disruptive chimes, and an optional Bluetooth device allow-list.
+
+---
+
+## Showcase
+
+### Watch Faces
+
+| Lava | Lights | Polygons |
+| :---: | :---: | :---: |
+| ![Lava Watchface](screenshots/wf_lava.gif) | ![Lights Watchface](screenshots/wf_lights.gif) | ![Polygons Watchface](screenshots/wf_polygons.gif) |
+
+### Apps & Utilities
+
+| At-a-Glance | Solar Compass | Lucid | Lucid Logs | Breathe | TV Remote | Yahtzee |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| ![At-a-Glance](screenshots/ataglance.png) | ![Solar Compass](screenshots/solar_compass.png) | ![Lucid](screenshots/lucid_main.png) | ![Lucid Logs](screenshots/lucid_logs.png) | ![Breathe](screenshots/breathe.png) | ![Android TV Remote](screenshots/ha_tv_remote.png) | ![Yahtzee](screenshots/yahtzee.png) |
 
 ---
 
