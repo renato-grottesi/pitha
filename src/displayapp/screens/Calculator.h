@@ -4,69 +4,89 @@
 #include "displayapp/apps/Apps.h"
 #include "displayapp/Controllers.h"
 #include "Symbols.h"
-
-namespace {
-  constexpr int64_t powi(int64_t base, uint8_t exponent) {
-    int64_t value = 1;
-    while (exponent) {
-      value *= base;
-      exponent--;
-    }
-    return value;
-  }
-}
+#include <cstddef>
+#include <cstdint>
 
 namespace Pinetime {
   namespace Applications {
     namespace Screens {
       class Calculator : public Screen {
       public:
-        ~Calculator() override;
-
-        Calculator();
-
-        void OnButtonEvent(lv_obj_t* obj, lv_event_t event);
-
-      private:
-        lv_obj_t* buttonMatrix {};
-        lv_obj_t* valueLabel {};
-        lv_obj_t* resultLabel {};
-
-        void Eval();
-        void ResetInput();
-        void HandleInput();
-        void UpdateValueLabel();
-        void UpdateResultLabel() const;
-        void UpdateOperation() const;
-
-        // change this if you want to change the number of decimals
-        // keep in mind, that we only have 12 digits in total (see MAX_DIGITS)
-        // due to the fixed point implementation
-        static constexpr uint8_t N_DECIMALS = 3;
-        // this is the constant default offset
-        static constexpr int64_t FIXED_POINT_OFFSET = powi(10, N_DECIMALS);
-        // this is the current offset, may vary after pressing '.'
-        int64_t offset = FIXED_POINT_OFFSET;
-
-        // the screen can show 12 chars
-        // but two are needed for '.' and '-'
-        static constexpr uint8_t MAX_DIGITS = 12;
-        static constexpr int64_t MAX_VALUE = powi(10, MAX_DIGITS) - 1;
-        // this is assumed in the multiplication overflow!
-        static constexpr int64_t MIN_VALUE = -MAX_VALUE;
-
-        int64_t value = 0;
-        int64_t result = 0;
-        char operation = ' ';
-        bool equalSignPressedBefore = false;
-
-        enum Error {
-          TooLarge,
-          ZeroDivision,
-          None,
+        enum class Page : uint8_t {
+          Digits = 0,
+          Ops = 1,
+          Result = 2,
         };
 
+        enum class Error : uint8_t {
+          None = 0,
+          TooLarge,
+          ZeroDivision,
+        };
+
+        Calculator();
+        ~Calculator() override;
+
+        bool OnTouchEvent(TouchEvents event) override;
+        void OnButtonEvent(lv_obj_t* obj, lv_event_t event);
+
+        static constexpr int64_t kScale = 1000;
+        static constexpr uint8_t kMaxDecimals = 3;
+        static constexpr int64_t kMaxValue = 999999999999LL; // 999,999,999.999
+        static constexpr int64_t kMinValue = -kMaxValue;
+
+        static void FormatValue(int64_t scaled, char* buf, size_t bufSize, int8_t forceDecimals = -1);
+
+      private:
+        void BuildPage();
+        void DestroyPage();
+        void UpdateDisplay();
+        void HandleKey(uint8_t keyId);
+        void PressDigit(uint8_t digit);
+        void PressDecimal();
+        void PressBackspace();
+        void PressOperator(char op);
+        void PressPercent();
+        void PressSign();
+        void PressEquals();
+        void PressClearAll();
+        void ResetEntry();
+        void Evaluate();
+        void SwitchPage(Page next);
+
+        lv_obj_t* MakeButton(lv_coord_t x,
+                             lv_coord_t y,
+                             lv_coord_t w,
+                             lv_coord_t h,
+                             lv_coord_t radius,
+                             lv_color_t bg,
+                             lv_color_t border,
+                             uint8_t borderW,
+                             const char* text,
+                             lv_color_t textColor,
+                             uint8_t keyId,
+                             const lv_font_t* font = nullptr);
+
+        Page page = Page::Digits;
         Error error = Error::None;
+
+        int64_t result = 0;
+        int64_t value = 0;
+        char operation = ' ';
+        bool hasValue = false;
+        bool hasResult = false;
+        bool hasDecimal = false;
+        uint8_t decimalDigits = 0;
+        bool justEvaluated = false;
+
+        char lastExpr[32] {};
+
+        lv_obj_t* pageRoot = nullptr;
+        lv_obj_t* exprBar = nullptr;
+        lv_obj_t* exprLabel = nullptr;
+        lv_obj_t* valueLabel = nullptr;
+        lv_obj_t* dot0 = nullptr;
+        lv_obj_t* dot1 = nullptr;
       };
     }
 
@@ -75,13 +95,13 @@ namespace Pinetime {
       static constexpr Apps app = Apps::Calculator;
       static constexpr const char* icon = Screens::Symbols::calculator;
 
-      static Screens::Screen* Create(AppControllers& /* controllers */) {
+      static Screens::Screen* Create(AppControllers& /*controllers*/) {
         return new Screens::Calculator();
-      };
+      }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
         return true;
-      };
+      }
     };
   }
 }

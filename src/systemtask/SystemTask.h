@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include <FreeRTOS.h>
@@ -99,6 +100,14 @@ namespace Pinetime {
         return state != SystemTaskState::Running;
       }
 
+      bool IsFsReady() const {
+        return state == SystemTaskState::Running || fsFlashAwake.load(std::memory_order_acquire);
+      }
+
+      void SetLucidSleepActive(bool active) {
+        lucidSleepActive.store(active, std::memory_order_release);
+      }
+
     private:
       TaskHandle_t taskHandle;
 
@@ -134,6 +143,9 @@ namespace Pinetime {
       uint8_t bleDiscoveryTimer = 0;
       TimerHandle_t measureBatteryTimer;
       uint8_t wakeLocksHeld = 0;
+      uint8_t fsTransferDepth = 0;
+      std::atomic<bool> fsFlashAwake {false};
+      std::atomic<bool> lucidSleepActive {false};
       SystemTaskState state = SystemTaskState::Running;
 
       void HandleButtonAction(Controllers::ButtonActions action);

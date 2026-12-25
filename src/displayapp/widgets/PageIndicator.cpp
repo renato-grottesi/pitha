@@ -7,6 +7,12 @@ PageIndicator::PageIndicator(uint8_t nCurrentScreen, uint8_t nScreens) : nCurren
 }
 
 void PageIndicator::Create() {
+  if (nScreens <= 1) {
+    pageIndicatorBase = nullptr;
+    pageIndicator = nullptr;
+    return;
+  }
+
   pageIndicatorBasePoints[0].x = LV_HOR_RES - 1;
   pageIndicatorBasePoints[0].y = 0;
   pageIndicatorBasePoints[1].x = LV_HOR_RES - 1;
@@ -24,6 +30,9 @@ void PageIndicator::Create() {
 }
 
 void PageIndicator::SetPageIndicatorPosition(uint8_t position) {
+  if (nScreens <= 1 || pageIndicator == nullptr) {
+    return;
+  }
   const int16_t indicatorSize = LV_VER_RES / nScreens;
   const int16_t indicatorPos = indicatorSize * position;
 

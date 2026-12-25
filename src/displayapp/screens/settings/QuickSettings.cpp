@@ -3,7 +3,7 @@
 #include "displayapp/screens/Symbols.h"
 #include "displayapp/screens/BatteryIcon.h"
 #include "components/ble/BleController.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 using namespace Pinetime::Applications::Screens;
 
@@ -37,15 +37,16 @@ QuickSettings::QuickSettings(Pinetime::Applications::DisplayApp* app,
     settingsController {settingsController},
     statusIcons(batteryController, bleController, alarmController) {
 
+  BentoUi::SetScreenBg();
   statusIcons.Create();
 
   // This is the distance (padding) between all objects on this screen.
   static constexpr uint8_t innerDistance = 10;
 
   // Time
-  label_time = lv_label_create(lv_scr_act(), nullptr);
+  label_time = BentoUi::MakeLabel(lv_scr_act(), "", BentoUi::kMuted, &jetbrains_mono_14, false);
   lv_label_set_align(label_time, LV_LABEL_ALIGN_CENTER);
-  lv_obj_align(label_time, lv_scr_act(), LV_ALIGN_IN_TOP_LEFT, 0, 0);
+  lv_obj_align(label_time, lv_scr_act(), LV_ALIGN_IN_TOP_LEFT, 8, 4);
 
   static constexpr uint8_t barHeight = 20 + innerDistance;
   static constexpr uint8_t buttonHeight = (LV_VER_RES_MAX - barHeight - innerDistance) / 2;
@@ -54,8 +55,11 @@ QuickSettings::QuickSettings(Pinetime::Applications::DisplayApp* app,
   static constexpr uint8_t buttonXOffset = (LV_HOR_RES_MAX - buttonWidth * 2 - innerDistance) / 2;
 
   lv_style_init(&btn_style);
-  lv_style_set_radius(&btn_style, LV_STATE_DEFAULT, buttonHeight / 4);
-  lv_style_set_bg_color(&btn_style, LV_STATE_DEFAULT, Colors::bgAlt);
+  lv_style_set_radius(&btn_style, LV_STATE_DEFAULT, 16);
+  lv_style_set_bg_color(&btn_style, LV_STATE_DEFAULT, BentoUi::kSurface);
+  lv_style_set_bg_color(&btn_style, LV_STATE_PRESSED, BentoUi::kPressed);
+  lv_style_set_border_color(&btn_style, LV_STATE_DEFAULT, BentoUi::kBorder);
+  lv_style_set_border_width(&btn_style, LV_STATE_DEFAULT, 1);
 
   btn1 = lv_btn_create(lv_scr_act(), nullptr);
   btn1->user_data = this;
@@ -84,9 +88,10 @@ QuickSettings::QuickSettings(Pinetime::Applications::DisplayApp* app,
   btn3->user_data = this;
   lv_obj_set_event_cb(btn3, ButtonEventHandler);
   lv_obj_add_style(btn3, LV_BTN_PART_MAIN, &btn_style);
-  lv_obj_set_style_local_bg_color(btn3, LV_BTN_PART_MAIN, static_cast<lv_state_t>(ButtonState::NotificationsOff), LV_COLOR_RED);
-  static constexpr lv_color_t violet = LV_COLOR_MAKE(0x60, 0x00, 0xff);
-  lv_obj_set_style_local_bg_color(btn3, LV_BTN_PART_MAIN, static_cast<lv_state_t>(ButtonState::Sleep), violet);
+  lv_obj_set_style_local_bg_color(btn3, LV_BTN_PART_MAIN, static_cast<lv_state_t>(ButtonState::NotificationsOff), BentoUi::kCoralBg);
+  lv_obj_set_style_local_border_color(btn3, LV_BTN_PART_MAIN, static_cast<lv_state_t>(ButtonState::NotificationsOff), BentoUi::kCoral);
+  lv_obj_set_style_local_bg_color(btn3, LV_BTN_PART_MAIN, static_cast<lv_state_t>(ButtonState::Sleep), BentoUi::kIndigoBg);
+  lv_obj_set_style_local_border_color(btn3, LV_BTN_PART_MAIN, static_cast<lv_state_t>(ButtonState::Sleep), BentoUi::kIndigo);
   lv_obj_set_size(btn3, buttonWidth, buttonHeight);
   lv_obj_align(btn3, nullptr, LV_ALIGN_IN_BOTTOM_LEFT, buttonXOffset, 0);
 

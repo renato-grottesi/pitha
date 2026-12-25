@@ -150,7 +150,7 @@ namespace Pinetime {
       // Must ONLY be called when SPI flash is awake.
       size_t LoadRecentSessions(SessionRecord* outBuffer, size_t maxCount);
 
-      void Start(Mode mode, uint8_t durationMinutes, MotorController& motorController);
+      void Start(Mode mode, uint8_t durationMinutes, MotorController& motorController, bool canAccessFlash = true);
       void Stop(bool canAccessFlash);
       void OnTimerDone(MotorController& motorController, bool canAccessFlash);
 

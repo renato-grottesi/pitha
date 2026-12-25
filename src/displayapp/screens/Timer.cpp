@@ -1,7 +1,7 @@
 #include "displayapp/screens/Timer.h"
 #include "displayapp/screens/Screen.h"
 #include "displayapp/screens/Symbols.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 #include <lvgl/lvgl.h>
 
 using namespace Pinetime::Applications::Screens;
@@ -20,10 +20,8 @@ static void btnEventHandler(lv_obj_t* obj, lv_event_t event) {
 Timer::Timer(Controllers::Timer& timerController, Controllers::MotorController& motorController, System::SystemTask& systemTask)
   : timer {timerController}, motorController {motorController}, wakeLock(systemTask) {
 
-  lv_obj_t* colonLabel = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_font(colonLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
-  lv_obj_set_style_local_text_color(colonLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(colonLabel, ":");
+  BentoUi::SetScreenBg();
+  lv_obj_t* colonLabel = BentoUi::MakeLabel(lv_scr_act(), ":", LV_COLOR_WHITE, &jetbrains_mono_76);
   lv_obj_align(colonLabel, lv_scr_act(), LV_ALIGN_CENTER, 0, -29);
 
   minuteCounter.Create();
@@ -41,8 +39,7 @@ Timer::Timer(Controllers::Timer& timerController, Controllers::MotorController& 
   highlightMask = lv_objmask_add_mask(highlightObjectMask, &tmpMaskLine);
 
   lv_obj_t* btnHighlight = lv_obj_create(highlightObjectMask, nullptr);
-  lv_obj_set_style_local_radius(btnHighlight, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
-  lv_obj_set_style_local_bg_color(btnHighlight, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_ORANGE);
+  BentoUi::StyleCard(btnHighlight, BentoUi::kAmber, BentoUi::kAmber, 0, 14);
   lv_obj_set_size(btnHighlight, LV_HOR_RES, 50);
   lv_obj_align(btnHighlight, lv_scr_act(), LV_ALIGN_IN_BOTTOM_MID, 0, 0);
 
@@ -53,15 +50,10 @@ Timer::Timer(Controllers::Timer& timerController, Controllers::MotorController& 
   lv_draw_mask_line_points_init(&tmpMaskLine, 0, 0, 0, 240, LV_DRAW_MASK_LINE_SIDE_RIGHT);
   btnMask = lv_objmask_add_mask(btnObjectMask, &tmpMaskLine);
 
-  btnPlayPause = lv_btn_create(btnObjectMask, nullptr);
-  btnPlayPause->user_data = this;
-  lv_obj_set_style_local_radius(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
-  lv_obj_set_style_local_bg_color(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-  lv_obj_set_event_cb(btnPlayPause, btnEventHandler);
-  lv_obj_set_size(btnPlayPause, LV_HOR_RES, 50);
+  btnPlayPause = BentoUi::MakeButton(btnObjectMask, 0, 0, LV_HOR_RES, 50, 14, BentoUi::kSurface, BentoUi::kBorder, 1, this, btnEventHandler);
 
   // Create the label as a child of the button so it stays centered by default
-  txtPlayPause = lv_label_create(btnPlayPause, nullptr);
+  txtPlayPause = BentoUi::MakeLabel(btnPlayPause, "", LV_COLOR_WHITE);
 
   auto timerStatus = timer.GetTimerState();
 
@@ -160,14 +152,16 @@ void Timer::SetTimerRunning() {
   minuteCounter.HideControls();
   secondCounter.HideControls();
   lv_label_set_text_static(txtPlayPause, "Pause");
-  lv_obj_set_style_local_bg_color(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
+  BentoUi::StyleButton(btnPlayPause, BentoUi::kSurface, BentoUi::kAmber, 1, 14);
+  lv_obj_set_style_local_text_color(txtPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kAmber);
 }
 
 void Timer::SetTimerStopped() {
   minuteCounter.ShowControls();
   secondCounter.ShowControls();
   lv_label_set_text_static(txtPlayPause, "Start");
-  lv_obj_set_style_local_bg_color(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_GREEN);
+  BentoUi::StyleButton(btnPlayPause, BentoUi::kGreenBg, BentoUi::kGreen, 1, 14);
+  lv_obj_set_style_local_text_color(txtPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
 }
 
 void Timer::SetTimerRinging() {
@@ -176,7 +170,8 @@ void Timer::SetTimerRinging() {
   minuteCounter.HideControls();
   secondCounter.HideControls();
   lv_label_set_text_static(txtPlayPause, "Reset");
-  lv_obj_set_style_local_bg_color(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
+  BentoUi::StyleButton(btnPlayPause, BentoUi::kCoralBg, BentoUi::kCoral, 2, 14);
+  lv_obj_set_style_local_text_color(txtPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kCoral);
 }
 
 void Timer::ToggleRunning() {

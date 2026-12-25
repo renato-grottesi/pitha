@@ -1,5 +1,5 @@
 #include "displayapp/screens/CookingTimer.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 using namespace Pinetime::Applications::Screens;
 
@@ -17,71 +17,48 @@ CookingTimer::CookingTimer(Controllers::CookingTimerController& cookingTimer,
                            System::SystemTask& systemTask)
   : cookingTimer {cookingTimer}, motorController {motorController}, wakeLock(systemTask) {
 
+  BentoUi::SetScreenBg();
+
   // ---- 1. 2x2 Circular Burner Grid View ----
-  gridContainer = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_size(gridContainer, 240, 240);
-  lv_obj_set_pos(gridContainer, 0, 0);
-  lv_obj_set_style_local_bg_opa(gridContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
-  lv_obj_set_style_local_border_width(gridContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+  gridContainer = BentoUi::MakeCard(lv_scr_act(), 0, 0, 240, 240, 0, BentoUi::kScreenBg, BentoUi::kScreenBg, 0);
 
   for (uint8_t i = 0; i < Controllers::CookingTimerController::NumPlates; ++i) {
     const uint8_t col = i % 2;
     const uint8_t row = i / 2;
 
-    lv_obj_t* btn = lv_btn_create(gridContainer, nullptr);
-    btn->user_data = this;
-    lv_obj_set_event_cb(btn, CookingEventHandler);
-    lv_obj_set_size(btn, 108, 108);
-    lv_obj_set_pos(btn, static_cast<lv_coord_t>(8 + col * 116), static_cast<lv_coord_t>(8 + row * 116));
-    lv_obj_set_style_local_radius(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
-    lv_obj_set_style_local_border_width(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 2);
-
-    lv_obj_t* lbl = lv_label_create(btn, nullptr);
-    lv_obj_set_style_local_text_font(lbl, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
-    lv_label_set_text_static(lbl, "--");
+    lv_obj_t* btn = BentoUi::MakeLabeledButton(gridContainer,
+                                               static_cast<lv_coord_t>(8 + col * 116),
+                                               static_cast<lv_coord_t>(8 + row * 116),
+                                               108,
+                                               108,
+                                               LV_RADIUS_CIRCLE,
+                                               BentoUi::kSurface,
+                                               BentoUi::kBorder,
+                                               2,
+                                               "--",
+                                               BentoUi::kMuted,
+                                               &jetbrains_mono_42,
+                                               this,
+                                               CookingEventHandler);
 
     plateBtns[i] = btn;
-    plateLabels[i] = lbl;
+    plateLabels[i] = lv_obj_get_child(btn, nullptr);
   }
 
   // ---- 2. Plate Detail View ----
-  detailContainer = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_size(detailContainer, 240, 240);
-  lv_obj_set_pos(detailContainer, 0, 0);
-  lv_obj_set_style_local_bg_opa(detailContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
-  lv_obj_set_style_local_border_width(detailContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+  detailContainer = BentoUi::MakeCard(lv_scr_act(), 0, 0, 240, 240, 0, BentoUi::kScreenBg, BentoUi::kScreenBg, 0);
 
-  plateTitleLabel = lv_label_create(detailContainer, nullptr);
-  lv_obj_set_style_local_text_color(plateTitleLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(plateTitleLabel, "Plate 1");
+  plateTitleLabel = BentoUi::MakeLabel(detailContainer, "Plate 1", BentoUi::kMuted, &jetbrains_mono_14, false);
   lv_obj_align(plateTitleLabel, detailContainer, LV_ALIGN_IN_TOP_MID, 0, 8);
 
-  detailTimeLabel = lv_label_create(detailContainer, nullptr);
-  lv_obj_set_style_local_text_font(detailTimeLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
-  lv_label_set_text_static(detailTimeLabel, "00:00");
+  detailTimeLabel = BentoUi::MakeLabel(detailContainer, "00:00", LV_COLOR_WHITE, &jetbrains_mono_76, false);
   lv_obj_align(detailTimeLabel, detailContainer, LV_ALIGN_IN_TOP_MID, 0, 42);
 
-  btnMinus = lv_btn_create(detailContainer, nullptr);
-  btnMinus->user_data = this;
-  lv_obj_set_event_cb(btnMinus, CookingEventHandler);
-  lv_obj_set_size(btnMinus, 110, 84);
-  lv_obj_set_pos(btnMinus, 8, 148);
-  lv_obj_set_style_local_radius(btnMinus, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 16);
-  lv_obj_set_style_local_bg_color(btnMinus, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x58, 0x18, 0x18));
-  lv_obj_t* lblMinus = lv_label_create(btnMinus, nullptr);
-  lv_obj_set_style_local_text_font(lblMinus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
-  lv_label_set_text_static(lblMinus, "-1m");
+  btnMinus = BentoUi::MakeLabeledButton(
+    detailContainer, 8, 148, 110, 84, 14, BentoUi::kCoralBg, BentoUi::kCoral, 1, "-1m", BentoUi::kCoral, &jetbrains_mono_42, this, CookingEventHandler);
 
-  btnPlus = lv_btn_create(detailContainer, nullptr);
-  btnPlus->user_data = this;
-  lv_obj_set_event_cb(btnPlus, CookingEventHandler);
-  lv_obj_set_size(btnPlus, 110, 84);
-  lv_obj_set_pos(btnPlus, 122, 148);
-  lv_obj_set_style_local_radius(btnPlus, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 16);
-  lv_obj_set_style_local_bg_color(btnPlus, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x18, 0x58, 0x20));
-  lv_obj_t* lblPlus = lv_label_create(btnPlus, nullptr);
-  lv_obj_set_style_local_text_font(lblPlus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
-  lv_label_set_text_static(lblPlus, "+1m");
+  btnPlus = BentoUi::MakeLabeledButton(
+    detailContainer, 122, 148, 110, 84, 14, BentoUi::kGreenBg, BentoUi::kGreen, 1, "+1m", BentoUi::kGreen, &jetbrains_mono_42, this, CookingEventHandler);
 
   ShowGridView();
 
@@ -160,30 +137,22 @@ void CookingTimer::UpdateGridUI(bool force) {
     if (force || plateCache[i].mode != mode) {
       switch (mode) {
         case PlateVisualMode::Minutes:
-          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x20, 0xE8, 0x40));
-          lv_obj_set_style_local_bg_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x14, 0x26, 0x14));
-          lv_obj_set_style_local_border_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x00, 0xC8, 0x40));
-          lv_obj_set_style_local_border_width(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 3);
+          BentoUi::StyleButton(plateBtns[i], BentoUi::kGreenBg, BentoUi::kGreen, 3, LV_RADIUS_CIRCLE);
+          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
           break;
         case PlateVisualMode::Seconds:
-          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
-          lv_obj_set_style_local_bg_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x2E, 0x12, 0x12));
-          lv_obj_set_style_local_border_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
-          lv_obj_set_style_local_border_width(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 3);
+          BentoUi::StyleButton(plateBtns[i], BentoUi::kCoralBg, BentoUi::kCoral, 3, LV_RADIUS_CIRCLE);
+          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kCoral);
           break;
         case PlateVisualMode::Alerting:
-          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
-          lv_obj_set_style_local_bg_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x58, 0x00, 0x00));
-          lv_obj_set_style_local_border_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
-          lv_obj_set_style_local_border_width(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 4);
+          BentoUi::StyleButton(plateBtns[i], LV_COLOR_MAKE(0x58, 0x10, 0x18), BentoUi::kCoral, 4, LV_RADIUS_CIRCLE);
+          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kCoral);
           break;
         case PlateVisualMode::Idle:
         case PlateVisualMode::Unknown:
         default:
-          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-          lv_obj_set_style_local_bg_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-          lv_obj_set_style_local_border_color(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::gray);
-          lv_obj_set_style_local_border_width(plateBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 2);
+          BentoUi::StyleButton(plateBtns[i], BentoUi::kSurface, BentoUi::kBorder, 2, LV_RADIUS_CIRCLE);
+          lv_obj_set_style_local_text_color(plateLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kMuted);
           break;
       }
     }
@@ -228,8 +197,8 @@ void CookingTimer::UpdateDetailUI(bool force) {
 
   if (force || mode != lastDetailMode) {
     const lv_color_t textColor =
-      (mode == PlateVisualMode::Minutes) ? LV_COLOR_MAKE(0x20, 0xE8, 0x40)
-                                         : ((mode == PlateVisualMode::Seconds) ? LV_COLOR_RED : Colors::lightGray);
+      (mode == PlateVisualMode::Minutes) ? BentoUi::kGreen
+                                         : ((mode == PlateVisualMode::Seconds) ? BentoUi::kCoral : BentoUi::kMuted);
     lv_obj_set_style_local_text_color(detailTimeLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, textColor);
   }
 

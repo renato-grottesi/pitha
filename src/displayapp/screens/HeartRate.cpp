@@ -3,7 +3,7 @@
 #include <components/heartrate/HeartRateController.h>
 
 #include "displayapp/DisplayApp.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 using namespace Pinetime::Applications::Screens;
 
@@ -30,37 +30,19 @@ namespace {
 
 HeartRate::HeartRate(Controllers::HeartRateController& heartRateController, System::SystemTask& systemTask)
   : heartRateController {heartRateController}, wakeLock(systemTask) {
+  BentoUi::SetScreenBg();
   bool isHrRunning = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
-  label_hr = lv_label_create(lv_scr_act(), nullptr);
+  label_hr = BentoUi::MakeLabel(lv_scr_act(), "---", isHrRunning ? BentoUi::kCoral : BentoUi::kMuted, &jetbrains_mono_76, false);
+  lv_obj_align(label_hr, nullptr, LV_ALIGN_CENTER, 0, -34);
 
-  lv_obj_set_style_local_text_font(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
+  label_bpm = BentoUi::MakeLabel(lv_scr_act(), "Heart rate BPM", BentoUi::kMuted, &jetbrains_mono_14);
+  lv_obj_align(label_bpm, label_hr, LV_ALIGN_OUT_TOP_MID, 0, -14);
 
-  if (isHrRunning) {
-    lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::highlight);
-  } else {
-    lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  }
+  label_status = BentoUi::MakeLabel(lv_scr_act(), ToString(Pinetime::Controllers::HeartRateController::States::NotEnoughData), BentoUi::kMuted, &jetbrains_mono_14);
+  lv_obj_align(label_status, label_hr, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
 
-  lv_label_set_text_static(label_hr, "---");
-  lv_obj_align(label_hr, nullptr, LV_ALIGN_CENTER, 0, -40);
-
-  label_bpm = lv_label_create(lv_scr_act(), nullptr);
-  lv_label_set_text_static(label_bpm, "Heart rate BPM");
-  lv_obj_align(label_bpm, label_hr, LV_ALIGN_OUT_TOP_MID, 0, -20);
-
-  label_status = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(label_status, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_GRAY);
-  lv_label_set_text_static(label_status, ToString(Pinetime::Controllers::HeartRateController::States::NotEnoughData));
-
-  lv_obj_align(label_status, label_hr, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
-
-  btn_startStop = lv_btn_create(lv_scr_act(), nullptr);
-  btn_startStop->user_data = this;
-  lv_obj_set_height(btn_startStop, 50);
-  lv_obj_set_event_cb(btn_startStop, btnStartStopEventHandler);
-  lv_obj_align(btn_startStop, nullptr, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
-
-  label_startStop = lv_label_create(btn_startStop, nullptr);
+  btn_startStop = BentoUi::MakeLabeledButton(lv_scr_act(), 10, 184, 220, 48, 12, BentoUi::kGreenBg, BentoUi::kGreen, 1, "Start", BentoUi::kGreen, &jetbrains_mono_bold_20, this, btnStartStopEventHandler);
+  label_startStop = lv_obj_get_child(btn_startStop, nullptr);
   UpdateStartStopButton(isHrRunning);
   if (isHrRunning) {
     wakeLock.Lock();
@@ -104,12 +86,12 @@ void HeartRate::OnStartStopEvent(lv_event_t event) {
       heartRateController.Enable();
       UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
       wakeLock.Lock();
-      lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::highlight);
+      lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kCoral);
     } else {
       heartRateController.Disable();
       UpdateStartStopButton(heartRateController.State() != Controllers::HeartRateController::States::Stopped);
       wakeLock.Release();
-      lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+      lv_obj_set_style_local_text_color(label_hr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kMuted);
     }
   }
 }
@@ -117,7 +99,11 @@ void HeartRate::OnStartStopEvent(lv_event_t event) {
 void HeartRate::UpdateStartStopButton(bool isRunning) {
   if (isRunning) {
     lv_label_set_text_static(label_startStop, "Stop");
+    BentoUi::StyleButton(btn_startStop, BentoUi::kCoralBg, BentoUi::kCoral, 1, 12);
+    lv_obj_set_style_local_text_color(label_startStop, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kCoral);
   } else {
     lv_label_set_text_static(label_startStop, "Start");
+    BentoUi::StyleButton(btn_startStop, BentoUi::kGreenBg, BentoUi::kGreen, 1, 12);
+    lv_obj_set_style_local_text_color(label_startStop, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
   }
 }

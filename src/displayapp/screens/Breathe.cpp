@@ -1,5 +1,5 @@
 #include "displayapp/screens/Breathe.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,13 +21,10 @@ namespace {
 
   constexpr lv_color_t kColorEmeraldText = LV_COLOR_MAKE(0x2E, 0xE0, 0x76);
   constexpr lv_color_t kColorMintText = LV_COLOR_MAKE(0x88, 0xD8, 0xC0);
-  constexpr lv_color_t kColorCardBorder = LV_COLOR_MAKE(0x1E, 0x56, 0x34);
-  constexpr lv_color_t kColorBtnGreen = LV_COLOR_MAKE(0x16, 0x6A, 0x38);
-  constexpr lv_color_t kColorPillBg = LV_COLOR_MAKE(0x13, 0x3A, 0x24);
 
   lv_color_t ScoreTierColor(uint8_t score) {
     if (score >= 80U) {
-      return kColorEmeraldText;
+      return BentoUi::kGreen;
     }
     if (score >= 60U) {
       return kColorMintText;
@@ -35,7 +32,7 @@ namespace {
     if (score >= 40U) {
       return LV_COLOR_WHITE;
     }
-    return Colors::lightGray;
+    return BentoUi::kMuted;
   }
 
   const char* ScoreTierHex(uint8_t score) {
@@ -173,93 +170,62 @@ void Breathe::BuildView(UiView view) {
 }
 
 void Breathe::BuildModeSelect() {
-  lblTitle = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(lblTitle, "Breathe");
+  BentoUi::SetScreenBg();
+  lblTitle = BentoUi::MakeLabel(lv_scr_act(), "Breathe", LV_COLOR_WHITE, &jetbrains_mono_bold_20);
   lv_obj_set_pos(lblTitle, 6, 8);
 
-  // Compact tappable streak & mindful-minutes pill -> opens Stats & Recent History
-  btnStats = lv_btn_create(lv_scr_act(), nullptr);
-  btnStats->user_data = this;
-  lv_obj_set_event_cb(btnStats, BtnEventHandler);
-  lv_obj_set_pos(btnStats, 102, 4);
-  lv_obj_set_size(btnStats, 134, 30);
-  lv_obj_set_style_local_radius(btnStats, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 15);
-  lv_obj_set_style_local_bg_color(btnStats, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, kColorPillBg);
-  lv_obj_set_style_local_border_width(btnStats, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 1);
-  lv_obj_set_style_local_border_color(btnStats, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, kColorCardBorder);
-  lv_obj_set_style_local_pad_all(btnStats, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 0);
+  btnStats = BentoUi::MakeButton(lv_scr_act(), 102, 4, 134, 30, 15, BentoUi::kGreenBg, BentoUi::kGreen, 1, this, BtnEventHandler);
 
-  lv_obj_t* lblPill = lv_label_create(btnStats, nullptr);
+  lv_obj_t* lblPill = BentoUi::MakeLabel(btnStats, "", LV_COLOR_WHITE, nullptr, false);
   lv_label_set_recolor(lblPill, true);
   const auto& st = breathe.GetStats();
   if (st.totalSessions == 0U) {
-    lv_label_set_text_static(lblPill, "#78E098 Stats#");
+    lv_label_set_text_static(lblPill, "#34D399 Stats#");
   } else {
     const uint16_t streak = breathe.GetEffectiveStreak();
     if (st.totalMinutes < 1000U) {
-      lv_label_set_text_fmt(lblPill, "#2EE076 %ud# | %lum", static_cast<unsigned>(streak), static_cast<unsigned long>(st.totalMinutes));
+      lv_label_set_text_fmt(lblPill, "#34D399 %ud# | %lum", static_cast<unsigned>(streak), static_cast<unsigned long>(st.totalMinutes));
     } else {
       lv_label_set_text_fmt(lblPill,
-                            "#2EE076 %ud# | %luh",
+                            "#34D399 %ud# | %luh",
                             static_cast<unsigned>(streak),
                             static_cast<unsigned long>(st.totalMinutes / 60U));
     }
   }
+  lv_obj_align(lblPill, btnStats, LV_ALIGN_CENTER, 0, 0);
 
   for (size_t i = 0; i < 4; ++i) {
-    lv_obj_t* btn = lv_btn_create(lv_scr_act(), nullptr);
-    btn->user_data = this;
-    lv_obj_set_event_cb(btn, BtnEventHandler);
-    lv_obj_set_size(btn, 114, 88);
-    lv_obj_set_style_local_radius(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 16);
-    lv_obj_set_style_local_bg_color(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-    lv_obj_set_style_local_pad_left(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 0);
-    lv_obj_set_style_local_pad_right(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 0);
-
     const lv_coord_t x = (i % 2 == 0) ? 4 : 122;
     const lv_coord_t y = (i < 2) ? 42 : 142;
-    lv_obj_set_pos(btn, x, y);
+    lv_obj_t* btn = BentoUi::MakeButton(lv_scr_act(), x, y, 114, 88, 14, BentoUi::kSurface, BentoUi::kBorder, 1, this, BtnEventHandler);
 
-    lv_obj_t* lbl = lv_label_create(btn, nullptr);
+    lv_obj_t* lbl = BentoUi::MakeLabel(btn, kModeBtnLabels[i], LV_COLOR_WHITE);
     lv_label_set_recolor(lbl, true);
     lv_label_set_align(lbl, LV_LABEL_ALIGN_CENTER);
-    lv_label_set_text_static(lbl, kModeBtnLabels[i]);
+    lv_obj_align(lbl, btn, LV_ALIGN_CENTER, 0, 0);
 
     btnGrid[i] = btn;
   }
 }
 
 void Breathe::BuildDurationSelect() {
+  BentoUi::SetScreenBg();
   const auto& spec = Controllers::BreatheController::GetModeSpec(selectedMode);
 
-  lblTitle = lv_label_create(lv_scr_act(), nullptr);
+  lblTitle = BentoUi::MakeLabel(lv_scr_act(), spec.name, BentoUi::kGreen, &jetbrains_mono_bold_20);
   lv_label_set_align(lblTitle, LV_LABEL_ALIGN_CENTER);
-  lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, kColorEmeraldText);
-  lv_label_set_text_static(lblTitle, spec.name);
-  lv_obj_align(lblTitle, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 6);
+  lv_obj_align(lblTitle, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 8);
 
   for (size_t i = 0; i < 4; ++i) {
-    lv_obj_t* btn = lv_btn_create(lv_scr_act(), nullptr);
-    btn->user_data = this;
-    lv_obj_set_event_cb(btn, BtnEventHandler);
-    lv_obj_set_size(btn, 114, 88);
-    lv_obj_set_style_local_radius(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 16);
-    lv_obj_set_style_local_bg_color(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-
     const lv_coord_t x = (i % 2 == 0) ? 4 : 122;
     const lv_coord_t y = (i < 2) ? 42 : 142;
-    lv_obj_set_pos(btn, x, y);
-
-    lv_obj_t* lbl = lv_label_create(btn, nullptr);
-    lv_label_set_align(lbl, LV_LABEL_ALIGN_CENTER);
-    lv_label_set_text_static(lbl, kDurationBtnLabels[i]);
-
-    btnGrid[i] = btn;
+    btnGrid[i] = BentoUi::MakeLabeledButton(
+      lv_scr_act(), x, y, 114, 88, 14, BentoUi::kSurface, BentoUi::kGreen, 1, kDurationBtnLabels[i], LV_COLOR_WHITE, &jetbrains_mono_bold_20, this, BtnEventHandler);
   }
 }
 
 void Breathe::BuildRunning() {
+  lv_obj_set_style_local_bg_color(lv_scr_act(), LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, kColorBg);
   // Dedicated circle canvas strictly disjoint from top & bottom HUD bars
   canvasObj = lv_obj_create(lv_scr_act(), nullptr);
   canvasObj->user_data = this;
@@ -271,39 +237,22 @@ void Breathe::BuildRunning() {
   lv_obj_set_design_cb(canvasObj, CircleDesignCallback);
 
   // Top bar: remaining MM:SS (left), live HR (center), breath-heart sync % (right)
-  lblTimer = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lblTimer, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(lblTimer, "00:00");
+  lblTimer = BentoUi::MakeLabel(lv_scr_act(), "00:00", LV_COLOR_WHITE, nullptr, false);
   lv_obj_set_pos(lblTimer, 8, 6);
 
-  lblHr = lv_label_create(lv_scr_act(), nullptr);
+  lblHr = BentoUi::MakeLabel(lv_scr_act(), "#FB7185 " "\xEF\x88\x9E" "# --", LV_COLOR_WHITE, nullptr, false);
   lv_label_set_recolor(lblHr, true);
-  lv_obj_set_style_local_text_color(lblHr, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(lblHr, "#FF4558 " "\xEF\x88\x9E" "# --");
   lv_obj_align(lblHr, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 6);
 
-  lblSync = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lblSync, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(lblSync, "--%");
+  lblSync = BentoUi::MakeLabel(lv_scr_act(), "--%", BentoUi::kMuted, nullptr, false);
   lv_obj_align(lblSync, lv_scr_act(), LV_ALIGN_IN_TOP_RIGHT, -8, 6);
   lv_obj_set_auto_realign(lblSync, true);
 
   // Bottom bar: phase cue (left) and Stop button (right)
-  lblPhase = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lblPhase, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, kColorEmeraldText);
-  lv_label_set_text_static(lblPhase, "INHALE");
+  lblPhase = BentoUi::MakeLabel(lv_scr_act(), "INHALE", BentoUi::kGreen);
   lv_obj_set_pos(lblPhase, 12, 210);
 
-  btnStop = lv_btn_create(lv_scr_act(), nullptr);
-  btnStop->user_data = this;
-  lv_obj_set_event_cb(btnStop, BtnEventHandler);
-  lv_obj_set_size(btnStop, 78, 32);
-  lv_obj_set_pos(btnStop, 154, 204);
-  lv_obj_set_style_local_radius(btnStop, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 12);
-  lv_obj_set_style_local_bg_color(btnStop, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-
-  lv_obj_t* lblStop = lv_label_create(btnStop, nullptr);
-  lv_label_set_text_static(lblStop, "Stop");
+  btnStop = BentoUi::MakeLabeledButton(lv_scr_act(), 154, 204, 78, 32, 10, BentoUi::kCoralBg, BentoUi::kCoral, 1, "Stop", BentoUi::kCoral, &jetbrains_mono_14, this, BtnEventHandler);
 
   const TickType_t now = xTaskGetTickCount();
   const float frac = breathe.GetCircleFraction(now);
@@ -316,70 +265,43 @@ void Breathe::BuildRunning() {
 }
 
 void Breathe::BuildSummary() {
+  BentoUi::SetScreenBg();
   const auto& s = breathe.GetSummary();
   const auto& spec = Controllers::BreatheController::GetModeSpec(s.mode);
 
-  lblTitle = lv_label_create(lv_scr_act(), nullptr);
+  const lv_color_t tCol = s.AnyNewBest() ? BentoUi::kAmber : BentoUi::kGreen;
+  const char* tText = s.AnyNewBest() ? "NEW BEST!" : (s.isFirstSession ? "First Session!" : "Session Done");
+  lblTitle = BentoUi::MakeLabel(lv_scr_act(), tText, tCol, &jetbrains_mono_bold_20);
   lv_label_set_align(lblTitle, LV_LABEL_ALIGN_CENTER);
-  if (s.AnyNewBest()) {
-    lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::orange);
-    lv_label_set_text_static(lblTitle, "NEW BEST!");
-  } else if (s.isFirstSession) {
-    lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, kColorEmeraldText);
-    lv_label_set_text_static(lblTitle, "First Session!");
-  } else {
-    lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, kColorEmeraldText);
-    lv_label_set_text_static(lblTitle, "Session Done");
-  }
   lv_obj_align(lblTitle, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 4);
 
-  lv_obj_t* lblSub = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lblSub, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+  lv_obj_t* lblSub = BentoUi::MakeLabel(lv_scr_act(), "", BentoUi::kMuted, &jetbrains_mono_14, false);
   lv_label_set_text_fmt(lblSub, "%s - %ud", spec.name, static_cast<unsigned>(s.streakDays));
   lv_obj_align(lblSub, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 28);
 
-  lv_obj_t* card = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_pos(card, 8, 54);
-  lv_obj_set_size(card, 224, 128);
-  lv_obj_set_click(card, false);
-  lv_obj_set_style_local_radius(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 14);
-  lv_obj_set_style_local_bg_color(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, Colors::bgDark);
-  lv_obj_set_style_local_bg_opa(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
-  lv_obj_set_style_local_border_width(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 1);
-  lv_obj_set_style_local_border_color(card,
-                                      LV_OBJ_PART_MAIN,
-                                      LV_STATE_DEFAULT,
-                                      s.AnyNewBest() ? Colors::orange : kColorCardBorder);
+  lv_obj_t* card = BentoUi::MakeCard(lv_scr_act(), 8, 52, 224, 130, 14, BentoUi::kBarBg, s.AnyNewBest() ? BentoUi::kAmber : BentoUi::kGreen, 1);
 
   if (s.hasHrData) {
-    lv_obj_t* line1 = lv_label_create(card, nullptr);
-    lv_obj_set_style_local_text_color(line1, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, ScoreTierColor(s.calmScore));
+    lv_obj_t* line1 = BentoUi::MakeLabel(card, "", ScoreTierColor(s.calmScore), nullptr, false);
     lv_label_set_text_fmt(line1,
                           "%u - %s",
                           static_cast<unsigned>(s.calmScore),
                           Controllers::BreatheController::GetScoreTierName(s.calmScore));
     lv_obj_align(line1, card, LV_ALIGN_IN_TOP_MID, 0, 8);
 
-    lv_obj_t* line2 = lv_label_create(card, nullptr);
-    lv_obj_set_style_local_text_color(line2, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+    lv_obj_t* line2 = BentoUi::MakeLabel(card, "", LV_COLOR_WHITE, nullptr, false);
     lv_label_set_text_fmt(line2, "HR %u -> %u bpm", static_cast<unsigned>(s.startHr), static_cast<unsigned>(s.endHr));
     lv_obj_align(line2, card, LV_ALIGN_IN_TOP_MID, 0, 38);
 
     const int minDelta = static_cast<int>(s.minHr) - static_cast<int>(s.startHr);
-    lv_obj_t* line3 = lv_label_create(card, nullptr);
-    lv_obj_set_style_local_text_color(line3, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, (minDelta <= 0) ? kColorEmeraldText : Colors::lightGray);
+    lv_obj_t* line3 = BentoUi::MakeLabel(card, "", (minDelta <= 0) ? BentoUi::kGreen : BentoUi::kMuted, nullptr, false);
     lv_label_set_text_fmt(line3, "Min %u (%+d)", static_cast<unsigned>(s.minHr), minDelta);
     lv_obj_align(line3, card, LV_ALIGN_IN_TOP_MID, 0, 68);
 
-    lv_obj_t* line4 = lv_label_create(card, nullptr);
+    lv_obj_t* line4 = BentoUi::MakeLabel(card, "", (s.hasSyncData && s.avgSyncPct >= 50U) ? BentoUi::kGreen : BentoUi::kMuted, nullptr, false);
     if (s.hasSyncData) {
-      lv_obj_set_style_local_text_color(line4,
-                                        LV_LABEL_PART_MAIN,
-                                        LV_STATE_DEFAULT,
-                                        (s.avgSyncPct >= 50U) ? kColorEmeraldText : LV_COLOR_WHITE);
       lv_label_set_text_fmt(line4, "Sync %u%%  %uc", static_cast<unsigned>(s.avgSyncPct), static_cast<unsigned>(s.completedCycles));
     } else {
-      lv_obj_set_style_local_text_color(line4, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
       lv_label_set_text_fmt(line4, "Sync --  %uc", static_cast<unsigned>(s.completedCycles));
     }
     lv_obj_align(line4, card, LV_ALIGN_IN_TOP_MID, 0, 98);
@@ -387,78 +309,53 @@ void Breathe::BuildSummary() {
     const unsigned mins = s.elapsedSeconds / 60U;
     const unsigned secs = s.elapsedSeconds % 60U;
 
-    lv_obj_t* line1 = lv_label_create(card, nullptr);
-    lv_obj_set_style_local_text_color(line1, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+    lv_obj_t* line1 = BentoUi::MakeLabel(card, "", LV_COLOR_WHITE, nullptr, false);
     lv_label_set_text_fmt(line1, "Time %um %02us", mins, secs);
     lv_obj_align(line1, card, LV_ALIGN_IN_TOP_MID, 0, 16);
 
-    lv_obj_t* line2 = lv_label_create(card, nullptr);
-    lv_obj_set_style_local_text_color(line2, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, kColorEmeraldText);
+    lv_obj_t* line2 = BentoUi::MakeLabel(card, "", BentoUi::kGreen, nullptr, false);
     lv_label_set_text_fmt(line2, "Cycles %u", static_cast<unsigned>(s.completedCycles));
     lv_obj_align(line2, card, LV_ALIGN_IN_TOP_MID, 0, 50);
 
-    lv_obj_t* line3 = lv_label_create(card, nullptr);
-    lv_obj_set_style_local_text_color(line3, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-    lv_label_set_text_static(line3, "HR: no lock");
+    lv_obj_t* line3 = BentoUi::MakeLabel(card, "HR: no lock", BentoUi::kMuted);
     lv_obj_align(line3, card, LV_ALIGN_IN_TOP_MID, 0, 84);
   }
 
-  btnDone = lv_btn_create(lv_scr_act(), nullptr);
-  btnDone->user_data = this;
-  lv_obj_set_event_cb(btnDone, BtnEventHandler);
-  lv_obj_set_size(btnDone, 164, 42);
-  lv_obj_align(btnDone, lv_scr_act(), LV_ALIGN_IN_BOTTOM_MID, 0, -6);
-  lv_obj_set_style_local_radius(btnDone, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 21);
-  lv_obj_set_style_local_bg_color(btnDone, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, kColorBtnGreen);
-
-  lv_obj_t* lblDone = lv_label_create(btnDone, nullptr);
-  lv_label_set_text_static(lblDone, "Done");
+  btnDone = BentoUi::MakeLabeledButton(lv_scr_act(), 38, 190, 164, 44, 12, BentoUi::kGreenBg, BentoUi::kGreen, 1, "Done", BentoUi::kGreen, &jetbrains_mono_bold_20, this, BtnEventHandler);
 }
 
 void Breathe::BuildStats() {
+  BentoUi::SetScreenBg();
   const auto& st = breathe.GetStats();
   const uint16_t curStreak = breathe.GetEffectiveStreak();
 
-  lblTitle = lv_label_create(lv_scr_act(), nullptr);
+  lblTitle = BentoUi::MakeLabel(lv_scr_act(), "Mindful Stats", BentoUi::kGreen, &jetbrains_mono_bold_20);
   lv_label_set_align(lblTitle, LV_LABEL_ALIGN_CENTER);
-  lv_obj_set_style_local_text_color(lblTitle, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, kColorEmeraldText);
-  lv_label_set_text_static(lblTitle, "Mindful Stats");
   lv_obj_align(lblTitle, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 4);
 
-  lv_obj_t* card = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_pos(card, 6, 30);
-  lv_obj_set_size(card, 228, 82);
-  lv_obj_set_click(card, false);
-  lv_obj_set_style_local_radius(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 12);
-  lv_obj_set_style_local_bg_color(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, Colors::bgDark);
-  lv_obj_set_style_local_bg_opa(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
-  lv_obj_set_style_local_border_width(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 1);
-  lv_obj_set_style_local_border_color(card, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, kColorCardBorder);
+  lv_obj_t* card = BentoUi::MakeCard(lv_scr_act(), 6, 30, 228, 82, 12, BentoUi::kBarBg, BentoUi::kBorder, 1);
 
-  lv_obj_t* row1 = lv_label_create(card, nullptr);
+  lv_obj_t* row1 = BentoUi::MakeLabel(card, "", LV_COLOR_WHITE, nullptr, false);
   lv_label_set_recolor(row1, true);
-  lv_obj_set_style_local_text_color(row1, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
   lv_label_set_text_fmt(row1,
-                        "#2EE076 %ud# streak  #2EE076 %lum#",
+                        "#34D399 %ud# streak  #34D399 %lum#",
                         static_cast<unsigned>(curStreak),
                         static_cast<unsigned long>(st.totalMinutes));
   lv_obj_align(row1, card, LV_ALIGN_IN_TOP_MID, 0, 6);
 
-  lv_obj_t* row2 = lv_label_create(card, nullptr);
+  lv_obj_t* row2 = BentoUi::MakeLabel(card, "", BentoUi::kMuted, nullptr, false);
   lv_label_set_recolor(row2, true);
-  lv_obj_set_style_local_text_color(row2, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
   lv_label_set_text_fmt(row2,
-                        "%s  Best #FFB000 %ud#",
+                        "%s  Best #F5A623 %ud#",
                         Controllers::BreatheController::GetRankName(st.totalMinutes),
                         static_cast<unsigned>(st.bestStreak));
   lv_obj_align(row2, card, LV_ALIGN_IN_TOP_MID, 0, 30);
 
-  lv_obj_t* row3 = lv_label_create(card, nullptr);
+  lv_obj_t* row3 = BentoUi::MakeLabel(card, "", BentoUi::kMuted, nullptr, false);
   lv_label_set_recolor(row3, true);
-  lv_obj_set_style_local_text_color(row3, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
   if (st.bestScore > 0U || st.lowestHr > 0U) {
     lv_label_set_text_fmt(row3,
-                          "PR #2EE076 %u# | %u%% | %u",
+                          "PR #34D399 %u# | %u%% | %u",
                           static_cast<unsigned>(st.bestScore),
                           static_cast<unsigned>(st.bestSyncPct),
                           static_cast<unsigned>(st.lowestHr));
@@ -467,13 +364,10 @@ void Breathe::BuildStats() {
   }
   lv_obj_align(row3, card, LV_ALIGN_IN_TOP_MID, 0, 54);
 
-  lv_obj_t* lblRecent = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lblRecent, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(lblRecent, "Recent");
+  lv_obj_t* lblRecent = BentoUi::MakeLabel(lv_scr_act(), "Recent", BentoUi::kMuted, &jetbrains_mono_14);
   lv_obj_set_pos(lblRecent, 10, 118);
 
-  lv_obj_t* lblCount = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lblCount, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::gray);
+  lv_obj_t* lblCount = BentoUi::MakeLabel(lv_scr_act(), "", BentoUi::kDotOff, &jetbrains_mono_14, false);
   lv_label_set_text_fmt(lblCount, "%u total", static_cast<unsigned>(st.totalSessions));
   lv_obj_align(lblCount, lv_scr_act(), LV_ALIGN_IN_TOP_RIGHT, -10, 118);
 
@@ -482,7 +376,7 @@ void Breathe::BuildStats() {
   if (nRecent == 0U) {
     lv_obj_t* lblEmpty = lv_label_create(lv_scr_act(), nullptr);
     lv_label_set_align(lblEmpty, LV_LABEL_ALIGN_CENTER);
-    lv_obj_set_style_local_text_color(lblEmpty, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::gray);
+    lv_obj_set_style_local_text_color(lblEmpty, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kDotOff);
     lv_label_set_text_static(lblEmpty, "No sessions yet\nStart breathing!");
     lv_obj_align(lblEmpty, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 162);
     return;
@@ -558,7 +452,7 @@ void Breathe::UpdateRunningHud(TickType_t nowTick, bool force) {
                                         (sync >= 50) ? kColorEmeraldText : LV_COLOR_WHITE);
       lv_label_set_text_fmt(lblSync, "%d%%", static_cast<int>(sync));
     } else {
-      lv_obj_set_style_local_text_color(lblSync, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+      lv_obj_set_style_local_text_color(lblSync, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kMuted);
       lv_label_set_text_static(lblSync, "--%");
     }
   }
@@ -576,7 +470,7 @@ void Breathe::UpdateRunningHud(TickType_t nowTick, bool force) {
         lv_label_set_text_static(lblPhase, "HOLD");
         break;
       case Phase::Exhale:
-        lv_obj_set_style_local_text_color(lblPhase, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+        lv_obj_set_style_local_text_color(lblPhase, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kMuted);
         lv_label_set_text_static(lblPhase, "EXHALE");
         break;
       case Phase::Idle:

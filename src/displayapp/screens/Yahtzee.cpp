@@ -45,10 +45,9 @@ namespace {
   constexpr const char* kUpperNames[6] = {"Ones", "Twos", "Threes", "Fours", "Fives", "Sixes"};
   constexpr const char* kLowerNames[7] = {"3 of Kind", "4 of Kind", "Full House", "Sm Str", "Lg Str", "Yahtzee", "Chance"};
   constexpr const char* kShortCatNames[13] = {"1s", "2s", "3s", "4s", "5s", "6s", "3K", "4K", "FH", "SS", "LS", "YZ", "CH"};
-  constexpr const char* kAiNames[3] = {"EASY", "MED", "HARD"};
 
-  constexpr lv_area_t kAreaMenuContinue = {14, 72, 226, 126};
-  constexpr lv_area_t kAreaMenuNew = {14, 136, 226, 178};
+  constexpr lv_area_t kAreaMenuContinue = {14, 74, 226, 134};
+  constexpr lv_area_t kAreaMenuNew = {14, 146, 226, 198};
   constexpr lv_coord_t kDiceTileW = 72;
   constexpr lv_coord_t kDiceTileH = 72;
   constexpr lv_coord_t kDiceGapX = 6;
@@ -73,13 +72,6 @@ namespace {
     {{27, 23}, {73, 23}, {27, 50}, {73, 50}, {27, 77}, {73, 77}},
   };
   constexpr uint8_t kPipCounts[6] = {1, 2, 3, 4, 5, 6};
-
-  lv_area_t AiButtonArea(uint8_t idx) {
-    constexpr lv_coord_t gap = 6;
-    constexpr lv_coord_t bw = (212 - 2 * gap) / 3; // 66
-    const lv_coord_t x1 = static_cast<lv_coord_t>(14 + idx * (bw + gap));
-    return {x1, 202, static_cast<lv_coord_t>(x1 + bw), 230};
-  }
 
   lv_area_t DiceTileArea(uint8_t idx) {
     const lv_coord_t c = static_cast<lv_coord_t>(idx % 3);
@@ -130,15 +122,12 @@ namespace {
     return x;
   }
 
-  // Evaluate category desirability for AI scoring (higher is better).
+  // Evaluate category desirability for Hard AI scoring (higher is better).
   int32_t EvalCategoryForAi(const uint8_t dice[5],
                             uint8_t cat,
                             const int8_t aiScores[13],
-                            Yahtzee::AiLevel level) {
+                            Yahtzee::AiLevel /*level*/) {
     const int32_t raw = Yahtzee::ScoreCategory(dice, cat, aiScores);
-    if (level == Yahtzee::AiLevel::Easy) {
-      return raw * 10 - static_cast<int32_t>(cat);
-    }
 
     int32_t upperCur = 0;
     for (uint8_t i = 0; i < 6; ++i) {
@@ -152,76 +141,46 @@ namespace {
     if (cat < 6) {
       const int32_t face = static_cast<int32_t>(cat + 1);
       const int32_t cnt = raw / face;
-      if (level == Yahtzee::AiLevel::Med) {
-        if (bonusStillReachable && cnt >= 3) {
-          val += 120 + (cnt - 3) * 40;
+      if (bonusStillReachable) {
+        if (cnt >= 4) {
+          val += 240;
+        } else if (cnt == 3) {
+          val += 155;
+        } else if (cnt == 2) {
+          val -= face * 20;
+        } else {
+          val -= face * 38;
         }
-        if (raw == 0) {
-          val -= face * 18;
+        if (upperCur + raw >= 63) {
+          val += 300;
         }
-      } else {
-        // Hard: strongly weight upper-bonus pace (+35) and avoid scratching high faces.
-        if (bonusStillReachable) {
-          if (cnt >= 4) {
-            val += 240;
-          } else if (cnt == 3) {
-            val += 155;
-          } else if (cnt == 2) {
-            val -= face * 20;
-          } else {
-            val -= face * 38;
-          }
-          if (upperCur + raw >= 63) {
-            val += 300;
-          }
-        }
-        if (raw == 0 && face >= 3) {
-          val -= face * 22;
-        }
+      }
+      if (raw == 0 && face >= 3) {
+        val -= face * 22;
       }
     } else {
       if (cat == 11) { // Yahtzee
-        if (raw == 50) {
-          val += 600;
-        } else {
-          val -= (level == Yahtzee::AiLevel::Hard) ? 260 : 120;
-        }
+        val += (raw == 50) ? 600 : -260;
       } else if (cat == 10) { // Lg Straight
-        if (raw == 40) {
-          val += 180;
-        } else {
-          val -= (level == Yahtzee::AiLevel::Hard) ? 210 : 110;
-        }
+        val += (raw == 40) ? 180 : -210;
       } else if (cat == 9) { // Sm Straight
-        if (raw == 30) {
-          val += 90;
-        } else {
-          val -= (level == Yahtzee::AiLevel::Hard) ? 160 : 80;
-        }
+        val += (raw == 30) ? 90 : -160;
       } else if (cat == 8) { // Full House
-        if (raw == 25) {
-          val += 80;
-        } else {
-          val -= (level == Yahtzee::AiLevel::Hard) ? 140 : 70;
-        }
+        val += (raw == 25) ? 80 : -140;
       } else if (cat == 7) { // 4 of a kind
         if (raw == 0) {
-          val -= (level == Yahtzee::AiLevel::Hard) ? 140 : 75;
+          val -= 140;
         } else if (raw >= 20) {
           val += 70;
         }
       } else if (cat == 6) { // 3 of a kind
         if (raw == 0) {
-          val -= (level == Yahtzee::AiLevel::Hard) ? 110 : 60;
-        } else if (raw < 15 && level == Yahtzee::AiLevel::Hard) {
+          val -= 110;
+        } else if (raw < 15) {
           val -= 55;
         }
       } else if (cat == 12) { // Chance: save for weak late hands unless sum is high
-        if (level == Yahtzee::AiLevel::Hard) {
-          val -= (raw < 20) ? 130 : 40;
-        } else {
-          val -= 45;
-        }
+        val -= (raw < 20) ? 130 : 40;
       }
     }
 
@@ -457,113 +416,11 @@ uint8_t Yahtzee::ChooseAiHoldMask(const uint8_t dice[NumDice],
                                   const int8_t /*oppScores*/[NumCategories],
                                   AiLevel level,
                                   uint32_t& rng) {
-  uint8_t counts[7] {};
-  uint8_t sum = 0;
-  CountFaces(dice, counts, sum);
-
-  auto holdFaceMask = [&](uint8_t face) -> uint8_t {
-    uint8_t m = 0;
-    for (uint8_t i = 0; i < NumDice; ++i) {
-      if (dice[i] == face) {
-        m |= static_cast<uint8_t>(1U << i);
-      }
-    }
-    return m;
-  };
-
-  auto holdRunMask = [&](uint8_t start, uint8_t len) -> uint8_t {
-    bool seen[7] {};
-    uint8_t m = 0;
-    for (uint8_t i = 0; i < NumDice; ++i) {
-      const uint8_t d = dice[i];
-      if (d >= start && d < start + len && !seen[d]) {
-        seen[d] = true;
-        m |= static_cast<uint8_t>(1U << i);
-      }
-    }
-    return m;
-  };
-
   if (IsYahtzee(dice) && (aiScores[11] < 0 || aiScores[11] == 50)) {
     return 0x1FU;
   }
 
-  if (level == AiLevel::Easy) {
-    // Simple greedy: keep highest count (tie-break highest face).
-    uint8_t bestF = 0;
-    uint8_t bestC = 1;
-    for (uint8_t f = 1; f <= 6; ++f) {
-      if (counts[f] > bestC || (counts[f] == bestC && bestC >= 2 && f > bestF)) {
-        bestC = counts[f];
-        bestF = f;
-      }
-    }
-    if (bestF >= 1) {
-      return holdFaceMask(bestF);
-    }
-    if (counts[6] > 0) {
-      return holdFaceMask(6);
-    }
-    return 0U;
-  }
-
-  if (level == AiLevel::Med) {
-    // Keep completed large straight
-    if (aiScores[10] < 0 && HasStraightLen(counts, 5)) {
-      return 0x1FU;
-    }
-    // Keep completed small straight if Large is closed or chasing Large
-    if (HasStraightLen(counts, 4) && (aiScores[9] < 0 || aiScores[10] < 0)) {
-      for (uint8_t s = 1; s <= 3; ++s) {
-        if (counts[s] && counts[s + 1] && counts[s + 2] && counts[s + 3]) {
-          return holdRunMask(s, 4);
-        }
-      }
-    }
-    // Keep full house
-    bool has3 = false;
-    bool has2 = false;
-    for (uint8_t f = 1; f <= 6; ++f) {
-      if (counts[f] == 3) {
-        has3 = true;
-      }
-      if (counts[f] == 2) {
-        has2 = true;
-      }
-    }
-    if (has3 && has2 && aiScores[8] < 0) {
-      return 0x1FU;
-    }
-    // Keep 3/4-of-a-kind or best pair (prefer open upper face, then higher face)
-    uint8_t bestF = 0;
-    int32_t bestW = 0;
-    for (uint8_t f = 1; f <= 6; ++f) {
-      if (counts[f] >= 2) {
-        int32_t w = counts[f] * 100 + f * 5;
-        if (aiScores[f - 1] < 0) {
-          w += 25;
-        }
-        if (w > bestW) {
-          bestW = w;
-          bestF = f;
-        }
-      }
-    }
-    if (bestF >= 1) {
-      return holdFaceMask(bestF);
-    }
-    // Keep 3-run straight draw
-    if (aiScores[9] < 0 || aiScores[10] < 0) {
-      for (uint8_t s = 4; s >= 1; --s) {
-        if (counts[s] && counts[s + 1] && counts[s + 2]) {
-          return holdRunMask(s, 3);
-        }
-      }
-    }
-    return (counts[6] > 0) ? holdFaceMask(6) : ((counts[5] > 0) ? holdFaceMask(5) : 0U);
-  }
-
-  // Hard: evaluate all 32 keep masks via exact enumeration (k <= 2 rerolls) or deterministic sampling (k >= 3).
+  // Evaluate all 32 keep masks via exact enumeration (k <= 2 rerolls) or deterministic sampling (k >= 3).
   uint8_t bestMask = 0x1FU;
   int32_t bestScore = -1000000;
 
@@ -672,7 +529,7 @@ void Yahtzee::LoadSave() {
     return;
   }
 
-  aiLevel = static_cast<AiLevel>(data.aiLevel);
+  aiLevel = AiLevel::Hard;
   std::memcpy(highScore, data.highScore, sizeof(highScore));
   hasActiveGame = (data.hasActiveGame != 0) && (data.round < NumRounds);
 
@@ -779,7 +636,7 @@ void Yahtzee::UpdateHandSummary() {
     return;
   }
   if (turn == 1) {
-    std::snprintf(statusBuf, sizeof(statusBuf), "AI %s TURN", kAiNames[static_cast<uint8_t>(aiLevel)]);
+    std::snprintf(statusBuf, sizeof(statusBuf), "AI TURN");
     return;
   }
   uint8_t counts[7] {};
@@ -1109,19 +966,6 @@ void Yahtzee::HandleMenuTap(lv_coord_t x, lv_coord_t y) {
     StartNewGame();
     return;
   }
-  for (uint8_t i = 0; i < 3; ++i) {
-    if (PointInArea(AiButtonArea(i), x, y)) {
-      if (aiLevel != static_cast<AiLevel>(i)) {
-        aiLevel = static_cast<AiLevel>(i);
-        saveDirty = true;
-        PlayHaptic(10);
-        if (canvasObj != nullptr) {
-          lv_obj_invalidate(canvasObj);
-        }
-      }
-      return;
-    }
-  }
 }
 
 void Yahtzee::HandleDiceTap(lv_coord_t x, lv_coord_t y) {
@@ -1231,47 +1075,45 @@ lv_design_res_t Yahtzee::OnDesign(const lv_area_t* clipArea, lv_design_mode_t mo
 }
 
 void Yahtzee::DrawMenu(const lv_area_t* clipArea) {
-  DrawDie({20, 18, 46, 44}, 5, false, true, clipArea);
-  DrawDie({194, 18, 220, 44}, 6, true, true, clipArea);
-  DrawTextCenter({46, 12, 194, 38}, clipArea, &jetbrains_mono_bold_20, kColorWhite, "YAHTZEE");
-  DrawTextCenter({46, 39, 194, 55}, clipArea, &jetbrains_mono_14, kColorMuted, "VS AI | 13 RDS");
-
-  DrawFilledRect({16, 61, 224, 61}, clipArea, kColorPanelBorder, 0);
+  // Clean Bento Dark hero card flanking the title with two crisp dice
+  DrawFilledRect({10, 10, 230, 62}, clipArea, kColorPanel, 12, 1, kColorPanelBorder);
+  DrawDie({20, 22, 48, 50}, 5, false, true, clipArea);
+  DrawDie({192, 22, 220, 50}, 6, true, true, clipArea);
+  DrawTextCenter({50, 14, 190, 40}, clipArea, &jetbrains_mono_bold_20, kColorWhite, "YAHTZEE");
+  DrawTextCenter({50, 41, 190, 58}, clipArea, &jetbrains_mono_14, kColorAmber, "VS AI | 13 RDS");
 
   if (hasActiveGame) {
-    DrawFilledRect(kAreaMenuContinue, clipArea, kColorGreenBg, 12, 2, kColorGreen);
-    DrawTextCenter({14, 75, 226, 102}, clipArea, &jetbrains_mono_bold_20, kColorGreen, "CONTINUE");
+    DrawFilledRect(kAreaMenuContinue, clipArea, kColorGreenBg, 14, 2, kColorGreen);
+    DrawTextCenter({14, 80, 226, 108}, clipArea, &jetbrains_mono_bold_20, kColorGreen, "CONTINUE");
     char sub[28];
     std::snprintf(sub,
                   sizeof(sub),
-                  "R%u/%u | %u-%u | %s",
+                  "R%u/%u  |  %u - %u",
                   static_cast<unsigned>(round + 1),
                   static_cast<unsigned>(NumRounds),
                   static_cast<unsigned>(GrandTotal(0)),
-                  static_cast<unsigned>(GrandTotal(1)),
-                  kAiNames[static_cast<uint8_t>(aiLevel)]);
-    DrawTextCenter({14, 102, 226, 122}, clipArea, &jetbrains_mono_14, kColorWhite, sub);
+                  static_cast<unsigned>(GrandTotal(1)));
+    DrawTextCenter({14, 109, 226, 129}, clipArea, &jetbrains_mono_14, kColorWhite, sub);
+
+    DrawFilledRect(kAreaMenuNew, clipArea, kColorPanel, 14, 1, kColorPanelBorder);
+    DrawTextCenter(kAreaMenuNew, clipArea, &jetbrains_mono_bold_20, kColorWhite, "NEW GAME");
   } else {
-    DrawFilledRect(kAreaMenuContinue, clipArea, kColorPanel, 12, 1, kColorPanelBorder);
-    DrawTextCenter({14, 76, 226, 102}, clipArea, &jetbrains_mono_14, kColorDim, "NO SAVED GAME");
-    char best[24];
-    std::snprintf(best,
-                  sizeof(best),
-                  "BEST %s: %u",
-                  kAiNames[static_cast<uint8_t>(aiLevel)],
-                  static_cast<unsigned>(highScore[static_cast<uint8_t>(aiLevel)]));
-    DrawTextCenter({14, 101, 226, 121}, clipArea, &jetbrains_mono_14, kColorMuted, best);
+    DrawFilledRect(kAreaMenuContinue, clipArea, kColorPanel, 14, 1, kColorPanelBorder);
+    DrawTextCenter({14, 82, 226, 108}, clipArea, &jetbrains_mono_14, kColorMuted, "HIGH SCORE");
+    char hi[20];
+    std::snprintf(hi, sizeof(hi), "%u", static_cast<unsigned>(highScore[static_cast<uint8_t>(aiLevel)]));
+    DrawTextCenter({14, 105, 226, 129}, clipArea, &jetbrains_mono_bold_20, kColorCyan, hi);
+
+    DrawFilledRect(kAreaMenuNew, clipArea, kColorGreenBg, 14, 2, kColorGreen);
+    DrawTextCenter(kAreaMenuNew, clipArea, &jetbrains_mono_bold_20, kColorGreen, "NEW GAME");
   }
 
-  DrawFilledRect(kAreaMenuNew, clipArea, kColorPanel, 12, 2, hasActiveGame ? kColorPanelBorder : kColorGreen);
-  DrawTextCenter(kAreaMenuNew, clipArea, &jetbrains_mono_bold_20, hasActiveGame ? kColorWhite : kColorGreen, "NEW GAME");
-
-  DrawTextCenter({14, 183, 226, 199}, clipArea, &jetbrains_mono_14, kColorMuted, "AI LEVEL");
-  for (uint8_t i = 0; i < 3; ++i) {
-    const lv_area_t b = AiButtonArea(i);
-    const bool sel = (static_cast<uint8_t>(aiLevel) == i);
-    DrawFilledRect(b, clipArea, sel ? kColorCyan : kColorPanel, 9, sel ? 2 : 1, sel ? kColorCyan : kColorPanelBorder);
-    DrawTextCenter(b, clipArea, &jetbrains_mono_14, sel ? kColorBg : kColorMuted, kAiNames[i]);
+  if (hasActiveGame) {
+    char best[24];
+    std::snprintf(best, sizeof(best), "BEST: %u", static_cast<unsigned>(highScore[static_cast<uint8_t>(aiLevel)]));
+    DrawTextCenter({14, 208, 226, 232}, clipArea, &jetbrains_mono_14, kColorMuted, best);
+  } else {
+    DrawTextCenter({14, 208, 226, 232}, clipArea, &jetbrains_mono_14, kColorDim, "SWIPE FOR SCORES");
   }
 }
 
@@ -1468,8 +1310,8 @@ void Yahtzee::DrawGameOver(const lv_area_t* clipArea) {
   DrawFilledRect({14, 52, 226, 134}, clipArea, kColorPanel, 12, 1, bannerCol);
   char yLine[24], aLine[24], bLine[24];
   std::snprintf(yLine, sizeof(yLine), "YOU: %u", static_cast<unsigned>(you));
-  std::snprintf(aLine, sizeof(aLine), "AI %s: %u", kAiNames[static_cast<uint8_t>(aiLevel)], static_cast<unsigned>(ai));
-  std::snprintf(bLine, sizeof(bLine), "BEST %s: %u", kAiNames[static_cast<uint8_t>(aiLevel)], static_cast<unsigned>(highScore[static_cast<uint8_t>(aiLevel)]));
+  std::snprintf(aLine, sizeof(aLine), "AI: %u", static_cast<unsigned>(ai));
+  std::snprintf(bLine, sizeof(bLine), "BEST: %u", static_cast<unsigned>(highScore[static_cast<uint8_t>(aiLevel)]));
   DrawTextCenter({14, 58, 226, 84}, clipArea, &jetbrains_mono_bold_20, kColorCyan, yLine);
   DrawTextCenter({14, 86, 226, 108}, clipArea, &jetbrains_mono_14, kColorAmber, aLine);
   DrawTextCenter({14, 109, 226, 129}, clipArea, &jetbrains_mono_14, kColorMuted, bLine);

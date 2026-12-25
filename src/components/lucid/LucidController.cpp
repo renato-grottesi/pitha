@@ -45,6 +45,34 @@ namespace {
   // Rhythm: tap - taaaaaaaap - tap - tapadap!
   constexpr uint16_t kCueGapsMs[4] = {110U, 120U, 110U, 70U};
 
+  constexpr uint8_t kSavedUiHaptics = 1U << 0;
+  constexpr uint8_t kSavedRaiseWrist = 1U << 1;
+  constexpr uint8_t kSavedBrightnessShift = 2U;
+  constexpr uint8_t kSavedBrightnessMask = 0x03U << kSavedBrightnessShift;
+  constexpr uint8_t kSavedBrightnessValid = 1U << 4;
+
+  uint8_t EncodeBrightness(BrightnessController::Levels level) {
+    switch (level) {
+      case BrightnessController::Levels::Low:
+        return 0U;
+      case BrightnessController::Levels::Medium:
+        return 1U;
+      default:
+        return 2U;
+    }
+  }
+
+  BrightnessController::Levels DecodeBrightness(uint8_t bits) {
+    switch (bits) {
+      case 0U:
+        return BrightnessController::Levels::Low;
+      case 1U:
+        return BrightnessController::Levels::Medium;
+      default:
+        return BrightnessController::Levels::High;
+    }
+  }
+
   struct HistFileHeader {
     uint32_t magic;
     uint16_t version;
@@ -115,6 +143,7 @@ void LucidController::Init() {
     settingsController.SetChimeOption(Settings::ChimesOption::None);
     settingsController.SetUiHapticsEnabled(false);
     settingsController.setWakeUpMode(Settings::WakeUpMode::RaiseWrist, false);
+    settingsController.SetBrightness(BrightnessController::Levels::Low);
 
     const uint32_t nowUnix = CurrentUnix();
     if (header.sleepStartUnix != 0 && nowUnix > header.sleepStartUnix) {
@@ -513,6 +542,14 @@ void LucidController::BeginHrBurst() {
   heartRateController.Enable();
 }
 
+void LucidController::CancelActiveHrBurst() {
+  if (!hrBurstActive) {
+    return;
+  }
+  burstAcceptSamples.store(false, std::memory_order_release);
+  hrBurstActive = false;
+}
+
 void LucidController::ReleaseHrBurst() {
   if (!hrBurstActive) {
     return;
@@ -661,14 +698,17 @@ void LucidController::StartSleep(MotorController& motorController, bool canAcces
   // Save user's normal alert/haptic preferences so WakeUp restores them cleanly.
   header.savedNotifStatus = static_cast<uint8_t>(settingsController.GetNotificationStatus());
   header.savedChimeOption = static_cast<uint8_t>(settingsController.GetChimeOption());
-  header.savedFlags = static_cast<uint8_t>((settingsController.GetUiHapticsEnabled() ? 1U : 0U) |
-                                           (settingsController.isWakeUpModeOn(Settings::WakeUpMode::RaiseWrist) ? 2U : 0U));
+  const uint8_t savedBright = EncodeBrightness(settingsController.GetBrightness());
+  header.savedFlags = static_cast<uint8_t>((settingsController.GetUiHapticsEnabled() ? kSavedUiHaptics : 0U) |
+                                           (settingsController.isWakeUpModeOn(Settings::WakeUpMode::RaiseWrist) ? kSavedRaiseWrist : 0U) |
+                                           ((savedBright << kSavedBrightnessShift) & kSavedBrightnessMask) | kSavedBrightnessValid);
 
   settingsController.SetNotificationStatus(Settings::Notification::Sleep);
   settingsController.SetChimeOption(Settings::ChimesOption::None);
   settingsController.SetUiHapticsEnabled(false);
   motorController.SetUiHapticsEnabled(false);
   settingsController.setWakeUpMode(Settings::WakeUpMode::RaiseWrist, false);
+  settingsController.SetBrightness(BrightnessController::Levels::Low);
 
   header.isSleeping = 1;
   header.sleepStartEpochDay = CurrentEpochDay();
@@ -713,10 +753,14 @@ void LucidController::StartSleep(MotorController& motorController, bool canAcces
 void LucidController::RestoreQuietSettings() {
   settingsController.SetNotificationStatus(static_cast<Settings::Notification>(header.savedNotifStatus));
   settingsController.SetChimeOption(static_cast<Settings::ChimesOption>(header.savedChimeOption));
-  const bool uiHaptics = (header.savedFlags & 1U) != 0;
-  const bool raiseWrist = (header.savedFlags & 2U) != 0;
+  const bool uiHaptics = (header.savedFlags & kSavedUiHaptics) != 0;
+  const bool raiseWrist = (header.savedFlags & kSavedRaiseWrist) != 0;
   settingsController.SetUiHapticsEnabled(uiHaptics);
   settingsController.setWakeUpMode(Settings::WakeUpMode::RaiseWrist, raiseWrist);
+  if ((header.savedFlags & kSavedBrightnessValid) != 0) {
+    settingsController.SetBrightness(
+      DecodeBrightness(static_cast<uint8_t>((header.savedFlags & kSavedBrightnessMask) >> kSavedBrightnessShift)));
+  }
   settingsController.SaveSettings();
 }
 

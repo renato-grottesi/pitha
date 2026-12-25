@@ -1,8 +1,8 @@
 #pragma once
 
 #include <lvgl/lvgl.h>
+#include <array>
 #include <cstdint>
-#include <memory>
 #include "displayapp/screens/Screen.h"
 #include "displayapp/apps/Apps.h"
 #include "components/datetime/DateTimeController.h"
@@ -36,7 +36,7 @@ namespace Pinetime {
         ~Tile() override;
 
         void Refresh() override;
-        void OnValueChangedEvent(lv_obj_t* obj, uint32_t buttonId);
+        void OnButtonEvent(lv_obj_t* obj);
 
       private:
         DisplayApp* app;
@@ -44,15 +44,13 @@ namespace Pinetime {
         Controllers::DateTime& dateTimeController;
 
         lv_task_t* taskRefresh;
-
         lv_obj_t* label_time;
-        lv_obj_t* btnm1;
+        lv_obj_t* tileBtns[6] {};
 
         Widgets::PageIndicator pageIndicator;
         Widgets::StatusIcons statusIcons;
 
-        const char* btnmMap[8];
-        Pinetime::Applications::Apps apps[6];
+        Pinetime::Applications::Apps apps[6] {};
       };
     }
   }

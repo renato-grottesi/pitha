@@ -1,7 +1,7 @@
 #include "displayapp/screens/StopWatch.h"
 
 #include "displayapp/screens/Symbols.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 using namespace Pinetime::Applications::Screens;
 using namespace Pinetime::Controllers;
@@ -37,44 +37,32 @@ namespace {
 
 StopWatch::StopWatch(System::SystemTask& systemTask, StopWatchController& stopWatchController)
   : wakeLock(systemTask), stopWatchController {stopWatchController} {
-  static constexpr uint8_t btnWidth = 115;
-  static constexpr uint8_t btnHeight = 80;
-  btnPlayPause = lv_btn_create(lv_scr_act(), nullptr);
-  btnPlayPause->user_data = this;
-  lv_obj_set_event_cb(btnPlayPause, PlayPauseEventHandler);
-  lv_obj_set_size(btnPlayPause, btnWidth, btnHeight);
-  lv_obj_align(btnPlayPause, lv_scr_act(), LV_ALIGN_IN_BOTTOM_RIGHT, 0, 0);
-  txtPlayPause = lv_label_create(btnPlayPause, nullptr);
+  BentoUi::SetScreenBg();
+  static constexpr uint8_t btnWidth = 114;
+  static constexpr uint8_t btnHeight = 64;
+  btnPlayPause = BentoUi::MakeButton(lv_scr_act(), 122, 240 - btnHeight - 4, btnWidth, btnHeight, 12, BentoUi::kGreenBg, BentoUi::kGreen, 1, this, PlayPauseEventHandler);
+  txtPlayPause = BentoUi::MakeLabel(btnPlayPause, "", BentoUi::kGreen);
 
-  btnStopLap = lv_btn_create(lv_scr_act(), nullptr);
-  btnStopLap->user_data = this;
-  lv_obj_set_event_cb(btnStopLap, StopLapEventHandler);
-  lv_obj_set_size(btnStopLap, btnWidth, btnHeight);
-  lv_obj_align(btnStopLap, lv_scr_act(), LV_ALIGN_IN_BOTTOM_LEFT, 0, 0);
-  txtStopLap = lv_label_create(btnStopLap, nullptr);
+  btnStopLap = BentoUi::MakeButton(lv_scr_act(), 4, 240 - btnHeight - 4, btnWidth, btnHeight, 12, BentoUi::kSurface, BentoUi::kBorder, 1, this, StopLapEventHandler);
+  txtStopLap = BentoUi::MakeLabel(btnStopLap, "", BentoUi::kMuted);
   lv_obj_set_state(btnStopLap, LV_STATE_DISABLED);
   lv_obj_set_state(txtStopLap, LV_STATE_DISABLED);
 
-  lapText = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(lapText, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(lapText, "");
+  lapText = BentoUi::MakeLabel(lv_scr_act(), "", BentoUi::kMuted, nullptr, false);
   lv_label_set_long_mode(lapText, LV_LABEL_LONG_BREAK);
   lv_label_set_align(lapText, LV_LABEL_ALIGN_CENTER);
   lv_obj_set_width(lapText, LV_HOR_RES_MAX);
-  lv_obj_align(lapText, lv_scr_act(), LV_ALIGN_IN_BOTTOM_MID, 0, -btnHeight - 2);
+  lv_obj_align(lapText, lv_scr_act(), LV_ALIGN_IN_BOTTOM_MID, 0, -btnHeight - 10);
 
-  time = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(time, LV_LABEL_PART_MAIN, LV_STATE_DISABLED, Colors::lightGray);
-  lv_obj_set_style_local_text_font(time, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
-  lv_label_set_text_static(time, "00:00");
+  time = BentoUi::MakeLabel(lv_scr_act(), "00:00", LV_COLOR_WHITE, &jetbrains_mono_76, false);
+  lv_obj_set_style_local_text_color(time, LV_LABEL_PART_MAIN, LV_STATE_DISABLED, BentoUi::kMuted);
   lv_label_set_long_mode(time, LV_LABEL_LONG_CROP);
   lv_label_set_align(time, LV_LABEL_ALIGN_CENTER);
   lv_obj_set_width(time, LV_HOR_RES_MAX);
-  lv_obj_align(time, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 0);
+  lv_obj_align(time, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 2);
 
-  msecTime = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(msecTime, LV_LABEL_PART_MAIN, LV_STATE_DISABLED, Colors::lightGray);
-  lv_label_set_text_static(msecTime, "00");
+  msecTime = BentoUi::MakeLabel(lv_scr_act(), "00", BentoUi::kCyan, nullptr, false);
+  lv_obj_set_style_local_text_color(msecTime, LV_LABEL_PART_MAIN, LV_STATE_DISABLED, BentoUi::kMuted);
   lv_obj_align(msecTime, time, LV_ALIGN_OUT_BOTTOM_MID, 0, -2);
 
   taskRefresh = lv_task_create(RefreshTaskCallback, LV_DISP_DEF_REFR_PERIOD, LV_TASK_PRIO_MID, this);
@@ -107,8 +95,10 @@ StopWatch::~StopWatch() {
 }
 
 void StopWatch::DisplayPaused() {
-  lv_obj_set_style_local_bg_color(btnStopLap, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
-  lv_obj_set_style_local_bg_color(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::blue);
+  BentoUi::StyleButton(btnStopLap, BentoUi::kCoralBg, BentoUi::kCoral, 1, 12);
+  lv_obj_set_style_local_text_color(txtStopLap, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kCoral);
+  BentoUi::StyleButton(btnPlayPause, BentoUi::kGreenBg, BentoUi::kGreen, 1, 12);
+  lv_obj_set_style_local_text_color(txtPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
   lv_label_set_text_static(txtPlayPause, Symbols::play);
   lv_label_set_text_static(txtStopLap, Symbols::stop);
 }
@@ -116,8 +106,10 @@ void StopWatch::DisplayPaused() {
 void StopWatch::DisplayStarted() {
   lv_obj_set_state(time, LV_STATE_DEFAULT);
   lv_obj_set_state(msecTime, LV_STATE_DEFAULT);
-  lv_obj_set_style_local_bg_color(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-  lv_obj_set_style_local_bg_color(btnStopLap, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
+  BentoUi::StyleButton(btnPlayPause, BentoUi::kSurface, BentoUi::kAmber, 1, 12);
+  lv_obj_set_style_local_text_color(txtPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kAmber);
+  BentoUi::StyleButton(btnStopLap, BentoUi::kSurface2, BentoUi::kCyan, 1, 12);
+  lv_obj_set_style_local_text_color(txtStopLap, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kCyan);
 
   lv_label_set_text_static(txtPlayPause, Symbols::pause);
   lv_label_set_text_static(txtStopLap, Symbols::lapsFlag);
@@ -129,7 +121,10 @@ void StopWatch::DisplayStarted() {
 void StopWatch::DisplayCleared() {
   lv_obj_set_state(time, LV_STATE_DISABLED);
   lv_obj_set_state(msecTime, LV_STATE_DISABLED);
-  lv_obj_set_style_local_bg_color(btnPlayPause, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::blue);
+  BentoUi::StyleButton(btnPlayPause, BentoUi::kGreenBg, BentoUi::kGreen, 1, 12);
+  lv_obj_set_style_local_text_color(txtPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
+  BentoUi::StyleButton(btnStopLap, BentoUi::kBarBg, BentoUi::kBarBorder, 1, 12);
+  lv_obj_set_style_local_text_color(txtStopLap, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kDotOff);
 
   lv_label_set_text_static(time, "00:00");
   lv_label_set_text_static(msecTime, "00");

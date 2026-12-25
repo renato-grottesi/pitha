@@ -147,6 +147,7 @@ namespace Pinetime::Controllers {
     void DismissPrompt();
     void SnoozeAwakePrompt();
     void PlayTestCue(bool nightMode, MotorController& motorController);
+    void CancelActiveHrBurst();
 
     // Called from DisplayApp task on Messages::LucidTimerDone
     Prompt OnTimerDone(MotorController& motorController, bool canAccessFlash);

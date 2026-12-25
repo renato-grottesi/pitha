@@ -18,7 +18,7 @@
 #include "displayapp/screens/Alarm.h"
 #include "displayapp/screens/Screen.h"
 #include "displayapp/screens/Symbols.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 #include "components/settings/Settings.h"
 #include "components/alarm/AlarmController.h"
 #include "components/motor/MotorController.h"
@@ -50,6 +50,7 @@ Alarm::Alarm(Controllers::AlarmController& alarmController,
              Controllers::MotorController& motorController)
   : alarmController {alarmController}, wakeLock(systemTask), motorController {motorController} {
 
+  BentoUi::SetScreenBg();
   hourCounter.Create();
   lv_obj_align(hourCounter.GetObject(), nullptr, LV_ALIGN_IN_TOP_LEFT, 0, 0);
   if (clockType == Controllers::Settings::ClockType::H12) {
@@ -74,46 +75,23 @@ Alarm::Alarm(Controllers::AlarmController& alarmController,
   lv_label_set_text_static(colonLabel, ":");
   lv_obj_align(colonLabel, lv_scr_act(), LV_ALIGN_CENTER, 0, -29);
 
-  btnStop = lv_btn_create(lv_scr_act(), nullptr);
-  btnStop->user_data = this;
-  lv_obj_set_event_cb(btnStop, btnEventHandler);
-  lv_obj_set_size(btnStop, 240, 70);
-  lv_obj_align(btnStop, lv_scr_act(), LV_ALIGN_IN_BOTTOM_LEFT, 0, 0);
-  lv_obj_set_style_local_bg_color(btnStop, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_RED);
-  txtStop = lv_label_create(btnStop, nullptr);
-  lv_label_set_text_static(txtStop, Symbols::stop);
+  btnStop = BentoUi::MakeLabeledButton(lv_scr_act(), 6, 168, 228, 66, 14, BentoUi::kCoralBg, BentoUi::kCoral, 2, Symbols::stop, BentoUi::kCoral, &jetbrains_mono_bold_20, this, btnEventHandler);
+  txtStop = lv_obj_get_child(btnStop, nullptr);
   lv_obj_set_hidden(btnStop, true);
 
-  static constexpr lv_color_t bgColor = Colors::bgAlt;
-
-  btnRecur = lv_btn_create(lv_scr_act(), nullptr);
-  btnRecur->user_data = this;
-  lv_obj_set_event_cb(btnRecur, btnEventHandler);
-  lv_obj_set_size(btnRecur, 115, 50);
-  lv_obj_align(btnRecur, lv_scr_act(), LV_ALIGN_IN_BOTTOM_RIGHT, 0, 0);
-  txtRecur = lv_label_create(btnRecur, nullptr);
+  btnRecur = BentoUi::MakeButton(lv_scr_act(), 122, 186, 112, 48, 12, BentoUi::kSurface, BentoUi::kBorder, 1, this, btnEventHandler);
+  txtRecur = BentoUi::MakeLabel(btnRecur, "", LV_COLOR_WHITE, &jetbrains_mono_14);
   SetRecurButtonState();
-  lv_obj_set_style_local_bg_color(btnRecur, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, bgColor);
 
-  btnInfo = lv_btn_create(lv_scr_act(), nullptr);
-  btnInfo->user_data = this;
-  lv_obj_set_event_cb(btnInfo, btnEventHandler);
-  lv_obj_set_size(btnInfo, 50, 50);
-  lv_obj_align(btnInfo, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, -4);
-  lv_obj_set_style_local_bg_color(btnInfo, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, bgColor);
-  lv_obj_set_style_local_border_width(btnInfo, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 4);
-  lv_obj_set_style_local_border_color(btnInfo, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-
-  lv_obj_t* txtInfo = lv_label_create(btnInfo, nullptr);
-  lv_label_set_text_static(txtInfo, "i");
+  btnInfo = BentoUi::MakeLabeledButton(lv_scr_act(), 98, 2, 44, 42, 12, BentoUi::kSurface, BentoUi::kBorder, 1, "i", BentoUi::kCyan, &jetbrains_mono_bold_20, this, btnEventHandler);
 
   enableSwitch = lv_switch_create(lv_scr_act(), nullptr);
   enableSwitch->user_data = this;
   lv_obj_set_event_cb(enableSwitch, btnEventHandler);
-  lv_obj_set_size(enableSwitch, 100, 50);
-  // Align to the center of 115px from edge
-  lv_obj_align(enableSwitch, lv_scr_act(), LV_ALIGN_IN_BOTTOM_LEFT, 7, 0);
-  lv_obj_set_style_local_bg_color(enableSwitch, LV_SWITCH_PART_BG, LV_STATE_DEFAULT, bgColor);
+  lv_obj_set_size(enableSwitch, 100, 48);
+  lv_obj_align(enableSwitch, lv_scr_act(), LV_ALIGN_IN_BOTTOM_LEFT, 8, -6);
+  lv_obj_set_style_local_bg_color(enableSwitch, LV_SWITCH_PART_BG, LV_STATE_DEFAULT, BentoUi::kSurface);
+  lv_obj_set_style_local_bg_color(enableSwitch, LV_SWITCH_PART_INDIC, LV_STATE_CHECKED, BentoUi::kGreen);
 
   UpdateAlarmTime();
 
@@ -244,14 +222,9 @@ void Alarm::ShowInfo() {
   if (btnMessage != nullptr) {
     return;
   }
-  btnMessage = lv_btn_create(lv_scr_act(), nullptr);
-  btnMessage->user_data = this;
-  lv_obj_set_event_cb(btnMessage, btnEventHandler);
-  lv_obj_set_height(btnMessage, 200);
-  lv_obj_set_width(btnMessage, 150);
-  lv_obj_align(btnMessage, lv_scr_act(), LV_ALIGN_CENTER, 0, 0);
-  txtMessage = lv_label_create(btnMessage, nullptr);
-  lv_obj_set_style_local_bg_color(btnMessage, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_NAVY);
+  btnMessage = BentoUi::MakeButton(lv_scr_act(), 30, 20, 180, 200, 14, BentoUi::kIndigoBg, BentoUi::kIndigo, 2, this, btnEventHandler);
+  txtMessage = BentoUi::MakeLabel(btnMessage, "", LV_COLOR_WHITE, &jetbrains_mono_14, false);
+  lv_label_set_align(txtMessage, LV_LABEL_ALIGN_CENTER);
 
   if (alarmController.IsEnabled()) {
     auto timeToAlarm = alarmController.SecondsToAlarm();

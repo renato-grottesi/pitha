@@ -152,6 +152,7 @@ namespace Pinetime {
       Utility::StaticStack<FullRefreshDirections, returnAppStackSize> appStackDirections;
 
       bool isDimmed = false;
+      bool lastLucidSleeping = false;
       TickType_t sleepEntryTick = 0;
       bool canReturnToClockOnWake = false;
 

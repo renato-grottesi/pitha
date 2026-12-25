@@ -1,5 +1,5 @@
 #include "displayapp/screens/Pomodoro.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 using namespace Pinetime::Applications::Screens;
 
@@ -15,46 +15,26 @@ Pomodoro::Pomodoro(Controllers::PomodoroController& pomodoroController,
                    System::SystemTask& systemTask)
   : pomodoro {pomodoroController}, motorController {motorController}, wakeLock(systemTask) {
 
-  lblStatus = lv_label_create(lv_scr_act(), nullptr);
+  BentoUi::SetScreenBg();
+  lblStatus = BentoUi::MakeLabel(lv_scr_act(), "Pomodoro", LV_COLOR_WHITE, &jetbrains_mono_bold_20);
   lv_label_set_align(lblStatus, LV_LABEL_ALIGN_CENTER);
-  lv_label_set_text_static(lblStatus, "Pomodoro");
-  lv_obj_align(lblStatus, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 6);
+  lv_obj_align(lblStatus, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 8);
 
   // 2x2 grid for the 4 common Pomodoro session lengths
   for (size_t i = 0; i < presets.size(); i++) {
-    btnPresets[i] = lv_btn_create(lv_scr_act(), nullptr);
-    btnPresets[i]->user_data = this;
-    lv_obj_set_event_cb(btnPresets[i], BtnEventHandler);
-    lv_obj_set_size(btnPresets[i], 108, 88);
-    lv_obj_set_style_local_radius(btnPresets[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 16);
-    lv_obj_set_style_local_bg_color(btnPresets[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-
-    lv_coord_t x = (i % 2 == 0) ? 8 : 124;
-    lv_coord_t y = (i < 2) ? 42 : 142;
-    lv_obj_set_pos(btnPresets[i], x, y);
-
-    lv_obj_t* lbl = lv_label_create(btnPresets[i], nullptr);
-    lv_label_set_text_static(lbl, presets[i].label);
+    const lv_coord_t x = (i % 2 == 0) ? 8 : 124;
+    const lv_coord_t y = (i < 2) ? 44 : 142;
+    btnPresets[i] = BentoUi::MakeLabeledButton(
+      lv_scr_act(), x, y, 108, 88, 14, BentoUi::kSurface, BentoUi::kBorder, 1, presets[i].label, LV_COLOR_WHITE, &jetbrains_mono_bold_20, this, BtnEventHandler);
   }
 
   // Countdown time label (MM:SS)
-  lblTime = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_font(lblTime, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
-  lv_obj_set_style_local_text_color(lblTime, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(lblTime, "00:00");
+  lblTime = BentoUi::MakeLabel(lv_scr_act(), "00:00", LV_COLOR_WHITE, &jetbrains_mono_76, false);
   lv_obj_align(lblTime, lv_scr_act(), LV_ALIGN_CENTER, 0, -10);
 
   // Stop button shown during an active session
-  btnStop = lv_btn_create(lv_scr_act(), nullptr);
-  btnStop->user_data = this;
-  lv_obj_set_event_cb(btnStop, BtnEventHandler);
-  lv_obj_set_size(btnStop, LV_HOR_RES, 50);
-  lv_obj_align(btnStop, lv_scr_act(), LV_ALIGN_IN_BOTTOM_MID, 0, 0);
-  lv_obj_set_style_local_radius(btnStop, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
-  lv_obj_set_style_local_bg_color(btnStop, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-
-  txtStop = lv_label_create(btnStop, nullptr);
-  lv_label_set_text_static(txtStop, "Stop");
+  btnStop = BentoUi::MakeLabeledButton(lv_scr_act(), 6, 184, 228, 50, 12, BentoUi::kCoralBg, BentoUi::kCoral, 1, "Stop", BentoUi::kCoral, &jetbrains_mono_bold_20, this, BtnEventHandler);
+  txtStop = lv_obj_get_child(btnStop, nullptr);
 
   displayedPhase = pomodoro.GetPhase();
   UpdateLayout();
@@ -101,14 +81,14 @@ void Pomodoro::UpdateLayout() {
 
   if (pomodoro.GetPhase() == Controllers::PomodoroController::Phase::Work) {
     lv_label_set_text_static(lblStatus, "WORK");
-    lv_obj_set_style_local_text_color(lblStatus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::orange);
+    lv_obj_set_style_local_text_color(lblStatus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kAmber);
   } else if (pomodoro.GetPhase() == Controllers::PomodoroController::Phase::Relax) {
     lv_label_set_text_static(lblStatus, "RELAX");
-    lv_obj_set_style_local_text_color(lblStatus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_GREEN);
+    lv_obj_set_style_local_text_color(lblStatus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
   } else {
     if (pomodoro.IsSessionCompleted()) {
       lv_label_set_text_static(lblStatus, "Relax over!");
-      lv_obj_set_style_local_text_color(lblStatus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_GREEN);
+      lv_obj_set_style_local_text_color(lblStatus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
     } else {
       lv_label_set_text_static(lblStatus, "Pomodoro");
       lv_obj_set_style_local_text_color(lblStatus, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);

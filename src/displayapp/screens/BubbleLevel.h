@@ -39,7 +39,10 @@ namespace Pinetime::Applications {
       int32_t lastTenthsY = 10000;
       bool lastCalibrated = false;
 
-      lv_obj_t* angleLabel = nullptr;
+      lv_obj_t* xPill = nullptr;
+      lv_obj_t* yPill = nullptr;
+      lv_obj_t* xLabel = nullptr;
+      lv_obj_t* yLabel = nullptr;
       lv_obj_t* outerRing = nullptr;
       lv_obj_t* midRing = nullptr;
       lv_obj_t* centerRing = nullptr;

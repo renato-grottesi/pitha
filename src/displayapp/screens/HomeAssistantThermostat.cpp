@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <FreeRTOS.h>
 #include <task.h>
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 using namespace Pinetime::Applications::Screens;
 
@@ -24,15 +24,15 @@ namespace {
 
   lv_color_t TempToArcColor(uint8_t band) {
     if (band == 0) {
-      return LV_COLOR_MAKE(0x37, 0x8A, 0xDD); // Cool blue
+      return BentoUi::kCyan;
     }
     if (band == 1) {
-      return LV_COLOR_MAKE(0x00, 0xB8, 0x50); // Eco green
+      return BentoUi::kGreen;
     }
     if (band == 2) {
-      return LV_COLOR_MAKE(0xFF, 0xA5, 0x00); // Warm amber
+      return BentoUi::kAmber;
     }
-    return LV_COLOR_MAKE(0xE3, 0x1B, 0x23); // Heating red
+    return BentoUi::kCoral;
   }
 }
 
@@ -43,6 +43,7 @@ HomeAssistantThermostat::HomeAssistantThermostat(Controllers::HomeAssistantServi
   haService.NotifyScreenOpen(3);
   targetC = std::clamp<uint8_t>(haService.GetThermostatTarget(), 2, 21);
   lastSeenVersion = haService.GetThermostatVersion();
+  BentoUi::SetScreenBg();
 
   tempArc = lv_arc_create(lv_scr_act(), nullptr);
   lv_arc_set_bg_angles(tempArc, 0, 270);
@@ -54,33 +55,20 @@ HomeAssistantThermostat::HomeAssistantThermostat(Controllers::HomeAssistantServi
   lv_obj_set_click(tempArc, false);
   lv_obj_align(tempArc, lv_scr_act(), LV_ALIGN_CENTER, 0, 4);
 
-  lv_obj_set_style_local_bg_opa(tempArc, LV_ARC_PART_BG, LV_STATE_DEFAULT, LV_OPA_TRANSP);
-  lv_obj_set_style_local_border_width(tempArc, LV_ARC_PART_BG, LV_STATE_DEFAULT, 0);
-  lv_obj_set_style_local_line_width(tempArc, LV_ARC_PART_BG, LV_STATE_DEFAULT, 18);
-  lv_obj_set_style_local_line_color(tempArc, LV_ARC_PART_BG, LV_STATE_DEFAULT, Colors::bgAlt);
+  BentoUi::StyleArc(tempArc, BentoUi::kSurface, TempToArcColor(TempToColorBand(targetC)), 18);
   lv_obj_set_style_local_line_rounded(tempArc, LV_ARC_PART_BG, LV_STATE_DEFAULT, true);
-
-  lv_obj_set_style_local_line_width(tempArc, LV_ARC_PART_INDIC, LV_STATE_DEFAULT, 18);
   lv_obj_set_style_local_line_rounded(tempArc, LV_ARC_PART_INDIC, LV_STATE_DEFAULT, true);
-
   lv_obj_set_style_local_bg_color(tempArc, LV_ARC_PART_KNOB, LV_STATE_DEFAULT, LV_COLOR_WHITE);
   lv_obj_set_style_local_bg_opa(tempArc, LV_ARC_PART_KNOB, LV_STATE_DEFAULT, LV_OPA_COVER);
 
-  targetCaption = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(targetCaption, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(targetCaption, "TARGET");
+  targetCaption = BentoUi::MakeLabel(lv_scr_act(), "TARGET", BentoUi::kMuted, &jetbrains_mono_14);
   lv_obj_align(targetCaption, lv_scr_act(), LV_ALIGN_CENTER, 0, -56);
 
-  targetValueLabel = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_font(targetValueLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
-  lv_obj_set_style_local_text_color(targetValueLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(targetValueLabel, "19\xC2\xB0");
+  targetValueLabel = BentoUi::MakeLabel(lv_scr_act(), "19\xC2\xB0", LV_COLOR_WHITE, &jetbrains_mono_76, false);
   lv_obj_align(targetValueLabel, lv_scr_act(), LV_ALIGN_CENTER, 6, -4);
   lv_obj_set_auto_realign(targetValueLabel, true);
 
-  currentValueLabel = lv_label_create(lv_scr_act(), nullptr);
-  lv_obj_set_style_local_text_color(currentValueLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(currentValueLabel, "--.-\xC2\xB0" "C");
+  currentValueLabel = BentoUi::MakeLabel(lv_scr_act(), "--.-\xC2\xB0" "C", BentoUi::kMuted, nullptr, false);
   lv_obj_align(currentValueLabel, lv_scr_act(), LV_ALIGN_CENTER, 0, 56);
   lv_obj_set_auto_realign(currentValueLabel, true);
 

@@ -302,14 +302,31 @@ void SystemTask::Work() {
           break;
         case Messages::StartFileTransfer:
           NRF_LOG_INFO("[systemtask] FS Started");
-          GoToRunning();
           wakeLocksHeld++;
-          // TODO add intent of fs access icon or something
+          fsTransferDepth++;
+          if (state == SystemTaskState::Sleeping && !fsFlashAwake.load(std::memory_order_relaxed)) {
+            spi.Wakeup();
+            spiNorFlash.Wakeup();
+            fsFlashAwake.store(true, std::memory_order_release);
+          }
           break;
         case Messages::StopFileTransfer:
           NRF_LOG_INFO("[systemtask] FS Stopped");
-          wakeLocksHeld--;
-          // TODO add intent of fs access icon or something
+          if (wakeLocksHeld > 0) {
+            wakeLocksHeld--;
+          }
+          if (fsTransferDepth > 0) {
+            fsTransferDepth--;
+          }
+          if (fsTransferDepth == 0 && fsFlashAwake.load(std::memory_order_relaxed)) {
+            fsFlashAwake.store(false, std::memory_order_release);
+            if (state == SystemTaskState::Sleeping) {
+              if (BootloaderVersion::IsValid()) {
+                spiNorFlash.Sleep();
+              }
+              spi.Sleep();
+            }
+          }
           break;
         case Messages::OnTouchEvent:
           // Finish immediately if no new events
@@ -321,6 +338,12 @@ void SystemTask::Work() {
           } else {
             // If asleep, check for touch panel wake triggers
             auto gesture = touchHandler.GestureGet();
+#ifndef PINETIME_IS_RECOVERY
+            if (lucidSleepActive.load(std::memory_order_acquire) && gesture == Pinetime::Applications::TouchEvents::DoubleTap) {
+              displayApp.PushMessage(Pinetime::Applications::Display::Messages::StartSleepMeditation);
+              break;
+            }
+#endif
             if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
                 gesture != Pinetime::Applications::TouchEvents::None &&
                 ((gesture == Pinetime::Applications::TouchEvents::DoubleTap &&
@@ -361,17 +384,23 @@ void SystemTask::Work() {
           }
 
           // Must keep SPI and flash awake when still updating the display for always on
+          // or while a silent FSService read is active.
           if (msg == Messages::OnDisplayTaskSleeping) {
-            if (BootloaderVersion::IsValid()) {
-              // First versions of the bootloader do not expose their version and cannot initialize the SPI NOR FLASH
-              // if it's in sleep mode. Avoid bricked device by disabling sleep mode on these versions.
-              spiNorFlash.Sleep();
+            if (fsTransferDepth == 0) {
+              if (BootloaderVersion::IsValid()) {
+                // First versions of the bootloader do not expose their version and cannot initialize the SPI NOR FLASH
+                // if it's in sleep mode. Avoid bricked device by disabling sleep mode on these versions.
+                spiNorFlash.Sleep();
+              }
+              spi.Sleep();
+            } else {
+              fsFlashAwake.store(true, std::memory_order_release);
             }
-            spi.Sleep();
           }
 
-          // Double Tap needs the touch screen to be in normal mode
-          if (!settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::DoubleTap)) {
+          // Double Tap needs the touch screen to be in normal mode (also kept awake during Lucid sleep tracking)
+          if (!settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::DoubleTap) &&
+              !lucidSleepActive.load(std::memory_order_acquire)) {
             touchPanel.Sleep();
           }
 
@@ -461,12 +490,17 @@ void SystemTask::GoToRunning() {
   if (state == SystemTaskState::Sleeping || state == SystemTaskState::AODSleeping) {
     // SPI only switched off when entering Sleeping, not AOD or GoingToSleep
     if (state == SystemTaskState::Sleeping) {
-      spi.Wakeup();
-      spiNorFlash.Wakeup();
+      if (!fsFlashAwake.load(std::memory_order_relaxed)) {
+        spi.Wakeup();
+        spiNorFlash.Wakeup();
+      } else {
+        fsFlashAwake.store(false, std::memory_order_release);
+      }
     }
 
-    // Double Tap needs the touch screen to be in normal mode
-    if (!settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::DoubleTap)) {
+    // Double Tap needs the touch screen to be in normal mode (also kept awake during Lucid sleep tracking)
+    if (!settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::DoubleTap) &&
+        !lucidSleepActive.load(std::memory_order_acquire)) {
       touchPanel.Wakeup();
     }
   }
@@ -620,7 +654,7 @@ void SystemTask::SaveSteps(bool force) {
   StepsSaveData data {kStepsSaveMagic, day, today, yesterday, 0};
   data.checksum = StepsChecksum(data);
 
-  const bool needWakeSpi = (state == SystemTaskState::Sleeping);
+  const bool needWakeSpi = (state == SystemTaskState::Sleeping && !fsFlashAwake.load(std::memory_order_relaxed));
   if (needWakeSpi) {
     spi.Wakeup();
     spiNorFlash.Wakeup();

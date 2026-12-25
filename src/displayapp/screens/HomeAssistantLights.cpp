@@ -3,7 +3,7 @@
 #include <cstring>
 #include <FreeRTOS.h>
 #include <task.h>
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 #include "displayapp/screens/Symbols.h"
 
 using namespace Pinetime::Applications::Screens;
@@ -53,27 +53,28 @@ HomeAssistantLights::HomeAssistantLights(Controllers::HomeAssistantService& haSe
 
   haService.NotifyScreenOpen(1);
   lastSeenVersion = haService.GetLightsVersion();
+  BentoUi::SetScreenBg();
 
   // ---- 1. Build 6-button 2x3 Room Grid View ----
-  gridContainer = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_size(gridContainer, 240, 240);
-  lv_obj_set_pos(gridContainer, 0, 0);
-  lv_obj_set_style_local_bg_opa(gridContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
-  lv_obj_set_style_local_border_width(gridContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+  gridContainer = BentoUi::MakeCard(lv_scr_act(), 0, 0, 240, 240, 0, BentoUi::kScreenBg, BentoUi::kScreenBg, 0);
 
   for (uint8_t i = 0; i < Controllers::HomeAssistantService::NumLights; ++i) {
     const uint8_t col = i % 2;
     const uint8_t row = i / 2;
 
-    lv_obj_t* btn = lv_btn_create(gridContainer, nullptr);
-    btn->user_data = this;
-    lv_obj_set_event_cb(btn, LightEventCallback);
-    lv_obj_set_size(btn, 112, 72);
-    lv_obj_set_pos(btn, static_cast<lv_coord_t>(4 + col * 120), static_cast<lv_coord_t>(4 + row * 78));
-    lv_obj_set_style_local_radius(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 10);
-    lv_obj_set_style_local_border_width(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 0);
+    lv_obj_t* btn = BentoUi::MakeButton(gridContainer,
+                                        static_cast<lv_coord_t>(4 + col * 120),
+                                        static_cast<lv_coord_t>(4 + row * 78),
+                                        112,
+                                        72,
+                                        12,
+                                        BentoUi::kSurface,
+                                        BentoUi::kBorder,
+                                        1,
+                                        this,
+                                        LightEventCallback);
 
-    lv_obj_t* lbl = lv_label_create(btn, nullptr);
+    lv_obj_t* lbl = BentoUi::MakeLabel(btn, "", BentoUi::kMuted, nullptr, false);
     lv_label_set_align(lbl, LV_LABEL_ALIGN_CENTER);
     lv_obj_align(lbl, btn, LV_ALIGN_CENTER, 0, 0);
 
@@ -82,68 +83,42 @@ HomeAssistantLights::HomeAssistantLights(Controllers::HomeAssistantService& haSe
   }
 
   // ---- 2. Build Room Dimmer Detail View (Intensity + Color Temp Sliders) ----
-  detailContainer = lv_obj_create(lv_scr_act(), nullptr);
-  lv_obj_set_size(detailContainer, 240, 240);
-  lv_obj_set_pos(detailContainer, 0, 0);
-  lv_obj_set_style_local_bg_opa(detailContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
-  lv_obj_set_style_local_border_width(detailContainer, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+  detailContainer = BentoUi::MakeCard(lv_scr_act(), 0, 0, 240, 240, 0, BentoUi::kScreenBg, BentoUi::kScreenBg, 0);
 
-  titleLabel = lv_label_create(detailContainer, nullptr);
-  lv_obj_set_style_local_text_color(titleLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(titleLabel, "Kitchen");
+  titleLabel = BentoUi::MakeLabel(detailContainer, "Kitchen", LV_COLOR_WHITE);
   lv_obj_align(titleLabel, detailContainer, LV_ALIGN_IN_TOP_LEFT, 10, 12);
 
-  toggleBtn = lv_btn_create(detailContainer, nullptr);
-  toggleBtn->user_data = this;
-  lv_obj_set_event_cb(toggleBtn, LightEventCallback);
-  lv_obj_set_size(toggleBtn, 76, 38);
-  lv_obj_align(toggleBtn, detailContainer, LV_ALIGN_IN_TOP_RIGHT, -10, 6);
-  lv_obj_set_style_local_radius(toggleBtn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 8);
-
-  toggleBtnLabel = lv_label_create(toggleBtn, nullptr);
-  lv_label_set_text_static(toggleBtnLabel, "ON");
+  toggleBtn = BentoUi::MakeButton(detailContainer, 154, 6, 76, 38, 10, BentoUi::kSurface, BentoUi::kBorder, 1, this, LightEventCallback);
+  toggleBtnLabel = BentoUi::MakeLabel(toggleBtn, "ON", LV_COLOR_WHITE);
+  lv_obj_align(toggleBtnLabel, toggleBtn, LV_ALIGN_CENTER, 0, 0);
 
   // Intensity Slider (0..100%)
-  intensityLabel = lv_label_create(detailContainer, nullptr);
-  lv_obj_set_style_local_text_color(intensityLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(intensityLabel, "Dimmer: 80%");
-  lv_obj_align(intensityLabel, detailContainer, LV_ALIGN_IN_TOP_LEFT, 10, 56);
+  intensityLabel = BentoUi::MakeLabel(detailContainer, "Dimmer: 80%", BentoUi::kMuted, &jetbrains_mono_14);
+  lv_obj_align(intensityLabel, detailContainer, LV_ALIGN_IN_TOP_LEFT, 10, 58);
 
   intensitySlider = lv_slider_create(detailContainer, nullptr);
   lv_obj_set_click(intensitySlider, false);
-  lv_obj_set_size(intensitySlider, 212, 26);
-  lv_obj_align(intensitySlider, detailContainer, LV_ALIGN_IN_TOP_MID, 0, 86);
+  lv_obj_set_size(intensitySlider, 198, 16);
+  lv_obj_align(intensitySlider, detailContainer, LV_ALIGN_IN_TOP_MID, 0, 90);
   lv_slider_set_range(intensitySlider, 0, 100);
-  lv_obj_set_style_local_bg_color(intensitySlider, LV_SLIDER_PART_BG, LV_STATE_DEFAULT, Colors::bgAlt);
-  lv_obj_set_style_local_bg_opa(intensitySlider, LV_SLIDER_PART_BG, LV_STATE_DEFAULT, LV_OPA_COVER);
-  lv_obj_set_style_local_bg_color(intensitySlider, LV_SLIDER_PART_INDIC, LV_STATE_DEFAULT, LV_COLOR_MAKE(0xFF, 0xCD, 0x00));
-  lv_obj_set_style_local_bg_opa(intensitySlider, LV_SLIDER_PART_INDIC, LV_STATE_DEFAULT, LV_OPA_COVER);
+  BentoUi::StyleBar(intensitySlider, BentoUi::kSurface, BentoUi::kAmber, 8);
   lv_obj_set_style_local_bg_color(intensitySlider, LV_SLIDER_PART_KNOB, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+  lv_obj_set_style_local_pad_all(intensitySlider, LV_SLIDER_PART_KNOB, LV_STATE_DEFAULT, 2);
 
   // Color Temperature Slider (0..100% Warm -> Cool)
-  colorLabel = lv_label_create(detailContainer, nullptr);
-  lv_obj_set_style_local_text_color(colorLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_label_set_text_static(colorLabel, "Color: Warm");
+  colorLabel = BentoUi::MakeLabel(detailContainer, "Color: Warm", BentoUi::kMuted, &jetbrains_mono_14);
   lv_obj_align(colorLabel, detailContainer, LV_ALIGN_IN_TOP_LEFT, 10, 138);
 
   colorSlider = lv_slider_create(detailContainer, nullptr);
   lv_obj_set_click(colorSlider, false);
-  lv_obj_set_size(colorSlider, 212, 26);
-  lv_obj_align(colorSlider, detailContainer, LV_ALIGN_IN_TOP_MID, 0, 164);
+  lv_obj_set_size(colorSlider, 198, 16);
+  lv_obj_align(colorSlider, detailContainer, LV_ALIGN_IN_TOP_MID, 0, 168);
   lv_slider_set_range(colorSlider, 0, 100);
-  lv_obj_set_style_local_bg_color(colorSlider, LV_SLIDER_PART_BG, LV_STATE_DEFAULT, Colors::bgAlt);
-  lv_obj_set_style_local_bg_opa(colorSlider, LV_SLIDER_PART_BG, LV_STATE_DEFAULT, LV_OPA_COVER);
-  lv_obj_set_style_local_bg_opa(colorSlider, LV_SLIDER_PART_INDIC, LV_STATE_DEFAULT, LV_OPA_COVER);
+  BentoUi::StyleBar(colorSlider, BentoUi::kSurface, BentoUi::kCyan, 8);
+  lv_obj_set_style_local_pad_all(colorSlider, LV_SLIDER_PART_KNOB, LV_STATE_DEFAULT, 2);
 
-  backBtn = lv_btn_create(detailContainer, nullptr);
-  backBtn->user_data = this;
-  lv_obj_set_event_cb(backBtn, LightEventCallback);
-  lv_obj_set_size(backBtn, 220, 32);
-  lv_obj_align(backBtn, detailContainer, LV_ALIGN_IN_BOTTOM_MID, 0, -4);
-  lv_obj_set_style_local_radius(backBtn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 8);
-  lv_obj_set_style_local_bg_color(backBtn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, Colors::bgAlt);
-  lv_obj_t* backLbl = lv_label_create(backBtn, nullptr);
-  lv_label_set_text_static(backLbl, "Rooms");
+  backBtn = BentoUi::MakeLabeledButton(
+    detailContainer, 10, 200, 220, 36, 10, BentoUi::kSurface, BentoUi::kBorder, 1, "Rooms", LV_COLOR_WHITE, &jetbrains_mono_14, this, LightEventCallback);
 
   UpdateGridLabels();
   ShowGridView();
@@ -213,12 +188,11 @@ void HomeAssistantLights::UpdateGridLabels() {
       const bool isOn = (lt.brightness > 0);
       const bool wasOn = (cache.brightness > 0);
       if (needsStyle || isOn != wasOn) {
-        const lv_color_t bgCol = isOn ? LV_COLOR_MAKE(0x28, 0x32, 0x3C) : Colors::bgAlt;
-        lv_obj_set_style_local_bg_color(groupBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, bgCol);
+        BentoUi::StyleButton(groupBtns[i], isOn ? BentoUi::kSurface2 : BentoUi::kSurface, isOn ? BentoUi::kAmber : BentoUi::kBorder, 1, 12);
       }
 
       if (needsStyle || isOn != wasOn || (isOn && cache.colorTemp != lt.colorTemp)) {
-        const lv_color_t txtCol = isOn ? ColorTempToLvColor(lt.colorTemp) : Colors::lightGray;
+        const lv_color_t txtCol = isOn ? ColorTempToLvColor(lt.colorTemp) : BentoUi::kMuted;
         lv_obj_set_style_local_text_color(groupLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, txtCol);
       }
 
@@ -251,10 +225,8 @@ void HomeAssistantLights::UpdateDetailWidgets() {
   if (isOn != lastDetailIsOn) {
     lastDetailIsOn = isOn;
     lv_label_set_text_static(toggleBtnLabel, isOn ? "ON" : "OFF");
-    lv_obj_set_style_local_bg_color(toggleBtn,
-                                    LV_BTN_PART_MAIN,
-                                    LV_STATE_DEFAULT,
-                                    isOn ? LV_COLOR_MAKE(0x00, 0xA8, 0x48) : Colors::bgAlt);
+    BentoUi::StyleButton(toggleBtn, isOn ? BentoUi::kGreenBg : BentoUi::kSurface, isOn ? BentoUi::kGreen : BentoUi::kBorder, 1, 10);
+    lv_obj_set_style_local_text_color(toggleBtnLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, isOn ? BentoUi::kGreen : BentoUi::kMuted);
   }
 
   if (editBrightness != lastDetailBrightness) {

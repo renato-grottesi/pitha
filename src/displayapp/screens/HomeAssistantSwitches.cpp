@@ -1,6 +1,6 @@
 #include "displayapp/screens/HomeAssistantSwitches.h"
 #include <cstring>
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 #include "displayapp/screens/Symbols.h"
 
 using namespace Pinetime::Applications::Screens;
@@ -20,20 +20,25 @@ HomeAssistantSwitches::HomeAssistantSwitches(Controllers::HomeAssistantService& 
 
   haService.NotifyScreenOpen(2);
   lastSeenVersion = haService.GetSwitchesVersion();
+  BentoUi::SetScreenBg();
 
   for (uint8_t i = 0; i < Controllers::HomeAssistantService::NumSwitches; ++i) {
     const uint8_t col = i % 2;
     const uint8_t row = i / 2;
 
-    lv_obj_t* btn = lv_btn_create(lv_scr_act(), nullptr);
-    btn->user_data = this;
-    lv_obj_set_event_cb(btn, SwitchEventCallback);
-    lv_obj_set_size(btn, 112, 72);
-    lv_obj_set_pos(btn, static_cast<lv_coord_t>(4 + col * 120), static_cast<lv_coord_t>(4 + row * 78));
-    lv_obj_set_style_local_radius(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 10);
-    lv_obj_set_style_local_border_width(btn, LV_BTN_PART_MAIN, LV_STATE_DEFAULT, 0);
+    lv_obj_t* btn = BentoUi::MakeButton(lv_scr_act(),
+                                        static_cast<lv_coord_t>(4 + col * 120),
+                                        static_cast<lv_coord_t>(4 + row * 78),
+                                        112,
+                                        72,
+                                        12,
+                                        BentoUi::kSurface,
+                                        BentoUi::kBorder,
+                                        1,
+                                        this,
+                                        SwitchEventCallback);
 
-    lv_obj_t* lbl = lv_label_create(btn, nullptr);
+    lv_obj_t* lbl = BentoUi::MakeLabel(btn, "", BentoUi::kMuted, nullptr, false);
     lv_label_set_align(lbl, LV_LABEL_ALIGN_CENTER);
     lv_obj_align(lbl, btn, LV_ALIGN_CENTER, 0, 0);
 
@@ -71,11 +76,10 @@ void HomeAssistantSwitches::UpdateButtons() {
     if (!hidden) {
       const bool needsStyle = !cache.initialized || Controllers::HomeAssistantService::IsSlotHidden(cache.name);
       if (needsStyle || cache.state != sw.state) {
-        const lv_color_t bgCol = sw.state ? LV_COLOR_MAKE(0x00, 0x8A, 0x3E) : Colors::bgAlt;
-        const lv_color_t txtCol = sw.state ? LV_COLOR_WHITE : Colors::lightGray;
-
-        lv_obj_set_style_local_bg_color(switchBtns[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, bgCol);
-        lv_obj_set_style_local_bg_color(switchBtns[i], LV_BTN_PART_MAIN, LV_STATE_PRESSED, bgCol);
+        const lv_color_t bgCol = sw.state ? BentoUi::kGreenBg : BentoUi::kSurface;
+        const lv_color_t bdCol = sw.state ? BentoUi::kGreen : BentoUi::kBorder;
+        const lv_color_t txtCol = sw.state ? BentoUi::kGreen : BentoUi::kMuted;
+        BentoUi::StyleButton(switchBtns[i], bgCol, bdCol, 1, 12);
         lv_obj_set_style_local_text_color(switchLabels[i], LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, txtCol);
       }
 

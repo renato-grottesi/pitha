@@ -237,10 +237,12 @@ uint8_t BreatheController::ComputeCalmScore(bool hasHr,
   return static_cast<uint8_t>(std::clamp<int>(static_cast<int>(completionPts + syncPts + dropPts + 0.5f), 0, 100));
 }
 
-void BreatheController::Start(Mode mode, uint8_t durationMinutes, MotorController& motorController) {
-  FlushPendingSave();
-  if (!storageInitialized) {
-    Init();
+void BreatheController::Start(Mode mode, uint8_t durationMinutes, MotorController& motorController, bool canAccessFlash) {
+  if (canAccessFlash) {
+    FlushPendingSave();
+    if (!storageInitialized) {
+      Init();
+    }
   }
   timer.StopTimer();
 

@@ -1,6 +1,6 @@
 #include "displayapp/screens/Metronome.h"
 #include "displayapp/screens/Symbols.h"
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 
 using namespace Pinetime::Applications::Screens;
 
@@ -11,12 +11,8 @@ namespace {
   }
 
   lv_obj_t* createLabel(const char* name, lv_obj_t* reference, lv_align_t align, lv_font_t* font, uint8_t x, uint8_t y) {
-    lv_obj_t* label = lv_label_create(lv_scr_act(), nullptr);
-    lv_obj_set_style_local_text_font(label, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, font);
-    lv_obj_set_style_local_text_color(label, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-    lv_label_set_text(label, name);
+    lv_obj_t* label = BentoUi::MakeLabel(lv_scr_act(), name, BentoUi::kMuted, font, false);
     lv_obj_align(label, reference, align, x, y);
-
     return label;
   }
 }
@@ -24,6 +20,7 @@ namespace {
 Metronome::Metronome(Controllers::MotorController& motorController, System::SystemTask& systemTask)
   : motorController {motorController}, wakeLock(systemTask) {
 
+  BentoUi::SetScreenBg();
   bpmArc = lv_arc_create(lv_scr_act(), nullptr);
   bpmArc->user_data = this;
   lv_obj_set_event_cb(bpmArc, eventHandler);
@@ -34,6 +31,7 @@ Metronome::Metronome(Controllers::MotorController& motorController, System::Syst
   lv_obj_set_size(bpmArc, 210, 210);
   lv_arc_set_adjustable(bpmArc, true);
   lv_obj_align(bpmArc, lv_scr_act(), LV_ALIGN_IN_TOP_MID, 0, 0);
+  BentoUi::StyleArc(bpmArc, BentoUi::kSurface, BentoUi::kAmber, 12);
 
   bpmValue = createLabel("120", bpmArc, LV_ALIGN_IN_TOP_MID, &jetbrains_mono_76, 0, 55);
   createLabel("bpm", bpmValue, LV_ALIGN_OUT_BOTTOM_MID, &jetbrains_mono_bold_20, 0, 0);
@@ -48,24 +46,27 @@ Metronome::Metronome(Controllers::MotorController& motorController, System::Syst
   bpbDropdown = lv_dropdown_create(lv_scr_act(), nullptr);
   bpbDropdown->user_data = this;
   lv_obj_set_event_cb(bpbDropdown, eventHandler);
-  lv_obj_set_size(bpbDropdown, 115, 50);
-  lv_obj_align(bpbDropdown, lv_scr_act(), LV_ALIGN_IN_BOTTOM_LEFT, 0, 0);
-  lv_dropdown_set_options(bpbDropdown, "1\n2\n3\n4\n5\n6\n7\n8\n9");
-  lv_dropdown_set_selected(bpbDropdown, bpb - 1);
+  lv_dropdown_set_options(bpbDropdown, "3\n4\n5\n6\n7");
+  lv_dropdown_set_selected(bpbDropdown, (bpb >= 3 && bpb <= 7) ? (bpb - 3) : 1);
   lv_dropdown_set_show_selected(bpbDropdown, false);
   lv_dropdown_set_text(bpbDropdown, "");
+  BentoUi::StyleButton(bpbDropdown, BentoUi::kSurface, BentoUi::kBorder, 1, 12);
+  lv_obj_set_style_local_pad_top(bpbDropdown, LV_DROPDOWN_PART_MAIN, LV_STATE_DEFAULT, 12);
+  lv_obj_set_style_local_pad_bottom(bpbDropdown, LV_DROPDOWN_PART_MAIN, LV_STATE_DEFAULT, 12);
+  lv_obj_set_pos(bpbDropdown, 4, 188);
+  lv_obj_set_size(bpbDropdown, 112, 48);
 
-  currentBpbText = lv_label_create(bpbDropdown, nullptr);
+  currentBpbText = BentoUi::MakeLabel(bpbDropdown, "", LV_COLOR_WHITE, nullptr, false);
   lv_label_set_text_fmt(currentBpbText, "%d bpb", bpb);
   lv_obj_align(currentBpbText, bpbDropdown, LV_ALIGN_CENTER, 0, 0);
 
-  playPause = lv_btn_create(lv_scr_act(), nullptr);
-  playPause->user_data = this;
-  lv_obj_set_event_cb(playPause, eventHandler);
-  lv_obj_set_size(playPause, 115, 50);
-  lv_obj_align(playPause, lv_scr_act(), LV_ALIGN_IN_BOTTOM_RIGHT, 0, 0);
-  lblPlayPause = lv_label_create(playPause, nullptr);
-  lv_label_set_text_static(lblPlayPause, Symbols::play);
+  playPause = BentoUi::MakeLabeledButton(
+    lv_scr_act(), 124, 188, 112, 48, 12, BentoUi::kGreenBg, BentoUi::kGreen, 1, Symbols::play, BentoUi::kGreen, &jetbrains_mono_bold_20, this, eventHandler);
+  lblPlayPause = lv_obj_get_child(playPause, nullptr);
+  // Match bpbDropdown height exactly to playPause after dropdown computes its font height
+  lv_obj_set_height(bpbDropdown, lv_obj_get_height(playPause));
+  lv_obj_align(bpbDropdown, lv_scr_act(), LV_ALIGN_IN_BOTTOM_LEFT, 4, -4);
+  lv_obj_align(currentBpbText, bpbDropdown, LV_ALIGN_CENTER, 0, 0);
 
   taskRefresh = lv_task_create(RefreshTaskCallback, LV_DISP_DEF_REFR_PERIOD, LV_TASK_PRIO_MID, this);
 }
@@ -97,7 +98,7 @@ void Metronome::OnEvent(lv_obj_t* obj, lv_event_t event) {
         bpm = lv_arc_get_value(bpmArc);
         lv_label_set_text_fmt(bpmValue, "%03d", bpm);
       } else if (obj == bpbDropdown) {
-        bpb = lv_dropdown_get_selected(obj) + 1;
+        bpb = static_cast<uint8_t>(lv_dropdown_get_selected(obj) + 3);
         lv_label_set_text_fmt(currentBpbText, "%d bpb", bpb);
         lv_obj_realign(currentBpbText);
       }
@@ -127,11 +128,15 @@ void Metronome::OnEvent(lv_obj_t* obj, lv_event_t event) {
         metronomeStarted = !metronomeStarted;
         if (metronomeStarted) {
           lv_label_set_text_static(lblPlayPause, Symbols::pause);
+          BentoUi::StyleButton(playPause, BentoUi::kAmberBg, BentoUi::kAmber, 1, 12);
+          lv_obj_set_style_local_text_color(lblPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kAmber);
           wakeLock.Lock();
           startTime = xTaskGetTickCount();
           counter = 1;
         } else {
           lv_label_set_text_static(lblPlayPause, Symbols::play);
+          BentoUi::StyleButton(playPause, BentoUi::kGreenBg, BentoUi::kGreen, 1, 12);
+          lv_obj_set_style_local_text_color(lblPlayPause, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kGreen);
           wakeLock.Release();
         }
       }

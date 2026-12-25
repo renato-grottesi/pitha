@@ -1,7 +1,7 @@
 #include "displayapp/screens/BubbleLevel.h"
 #include <algorithm>
 #include <cstdlib>
-#include "displayapp/InfiniTimeTheme.h"
+#include "displayapp/screens/BentoUi.h"
 #include "utility/Math.h"
 
 using namespace Pinetime::Applications::Screens;
@@ -41,34 +41,35 @@ BubbleLevel::BubbleLevel(Controllers::MotionController& motionController, System
 
   wakeLock.Lock();
 
+  BentoUi::SetScreenBg();
   filterX = static_cast<int32_t>(motionController.X()) * 16;
   filterY = static_cast<int32_t>(motionController.Y()) * 16;
 
-  angleLabel = lv_label_create(lv_scr_act(), nullptr);
-  lv_label_set_align(angleLabel, LV_LABEL_ALIGN_CENTER);
-  lv_obj_set_style_local_text_color(angleLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
-  lv_label_set_text_static(angleLabel, "X:+0.0\xc2\xb0 Y:+0.0\xc2\xb0");
-  lv_obj_align(angleLabel, nullptr, LV_ALIGN_IN_TOP_MID, 0, 4);
+  // Match SolarCompass top pill cards (rounded 7px, jetbrains_mono_14)
+  xPill = BentoUi::MakeCard(lv_scr_act(), 8, 5, 96, 22, 7, BentoUi::kSurface, BentoUi::kBorder, 1);
+  xLabel = BentoUi::MakeLabel(xPill, "X:+0.0\xc2\xb0", LV_COLOR_WHITE, &jetbrains_mono_14, false);
+  lv_obj_align(xLabel, xPill, LV_ALIGN_CENTER, 0, 0);
+
+  yPill = BentoUi::MakeCard(lv_scr_act(), 136, 5, 96, 22, 7, BentoUi::kSurface, BentoUi::kBorder, 1);
+  yLabel = BentoUi::MakeLabel(yPill, "Y:+0.0\xc2\xb0", LV_COLOR_WHITE, &jetbrains_mono_14, false);
+  lv_obj_align(yLabel, yPill, LV_ALIGN_CENTER, 0, 0);
 
   outerRing = lv_obj_create(lv_scr_act(), nullptr);
   lv_obj_set_click(outerRing, false);
   lv_obj_set_size(outerRing, 196, 196);
   lv_obj_set_pos(outerRing, CenterX - 98, CenterY - 98);
-  lv_obj_set_style_local_radius(outerRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
-  lv_obj_set_style_local_bg_color(outerRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(0x0C, 0x1E, 0x14));
-  lv_obj_set_style_local_border_color(outerRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_obj_set_style_local_border_width(outerRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 2);
+  BentoUi::StyleCard(outerRing, BentoUi::kSurface, BentoUi::kBorder, 2, LV_RADIUS_CIRCLE);
 
   hLine = lv_line_create(lv_scr_act(), nullptr);
   lv_obj_set_click(hLine, false);
   lv_line_set_points(hLine, hCrossPoints, 2);
-  lv_obj_set_style_local_line_color(hLine, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, Colors::gray);
+  lv_obj_set_style_local_line_color(hLine, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kDotOff);
   lv_obj_set_style_local_line_width(hLine, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, 1);
 
   vLine = lv_line_create(lv_scr_act(), nullptr);
   lv_obj_set_click(vLine, false);
   lv_line_set_points(vLine, vCrossPoints, 2);
-  lv_obj_set_style_local_line_color(vLine, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, Colors::gray);
+  lv_obj_set_style_local_line_color(vLine, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kDotOff);
   lv_obj_set_style_local_line_width(vLine, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, 1);
 
   midRing = lv_obj_create(lv_scr_act(), nullptr);
@@ -77,7 +78,7 @@ BubbleLevel::BubbleLevel(Controllers::MotionController& motionController, System
   lv_obj_set_pos(midRing, CenterX - 52, CenterY - 52);
   lv_obj_set_style_local_radius(midRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
   lv_obj_set_style_local_bg_opa(midRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
-  lv_obj_set_style_local_border_color(midRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, Colors::gray);
+  lv_obj_set_style_local_border_color(midRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, BentoUi::kDotOff);
   lv_obj_set_style_local_border_width(midRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 1);
 
   centerRing = lv_obj_create(lv_scr_act(), nullptr);
@@ -158,47 +159,29 @@ void BubbleLevel::Refresh() {
   }
 
   if (zone != lastZone) {
-    const lv_color_t bubbleCol = (zone == TiltZone::Level) ? LV_COLOR_MAKE(0x20, 0xE8, 0x40)
-                                                           : ((zone == TiltZone::Near) ? LV_COLOR_YELLOW : Colors::orange);
+    const lv_color_t bubbleCol = (zone == TiltZone::Level) ? BentoUi::kGreen
+                                                           : ((zone == TiltZone::Near) ? BentoUi::kAmber : BentoUi::kCoral);
     lv_obj_set_style_local_bg_color(bubble, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, bubbleCol);
 
     const bool wasLevel = (lastZone == TiltZone::Level);
     const bool isLevel = (zone == TiltZone::Level);
     if (lastZone == TiltZone::Unknown || wasLevel != isLevel) {
-      lv_obj_set_style_local_border_color(centerRing,
-                                          LV_OBJ_PART_MAIN,
-                                          LV_STATE_DEFAULT,
-                                          isLevel ? LV_COLOR_MAKE(0x20, 0xE8, 0x40) : LV_COLOR_WHITE);
-      lv_obj_set_style_local_text_color(angleLabel,
-                                        LV_LABEL_PART_MAIN,
-                                        LV_STATE_DEFAULT,
-                                        isLevel ? LV_COLOR_MAKE(0x20, 0xE8, 0x40) : LV_COLOR_WHITE);
+      const lv_color_t ringCol = isLevel ? BentoUi::kGreen : LV_COLOR_WHITE;
+      const lv_color_t pillBd = isLevel ? BentoUi::kGreen : BentoUi::kBorder;
+      const lv_color_t txtCol = isLevel ? BentoUi::kGreen : LV_COLOR_WHITE;
+      lv_obj_set_style_local_border_color(centerRing, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, ringCol);
+      lv_obj_set_style_local_border_color(xPill, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, pillBd);
+      lv_obj_set_style_local_border_color(yPill, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, pillBd);
+      lv_obj_set_style_local_text_color(xLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, txtCol);
+      lv_obj_set_style_local_text_color(yLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, txtCol);
     }
   }
 
   if (tenthsX != lastTenthsX || tenthsY != lastTenthsY || zone != lastZone || isCalibrated != lastCalibrated) {
-    if (zone == TiltZone::Level) {
-      lv_label_set_text_fmt(angleLabel,
-                            "LEVEL %c%ld.%ld %c%ld.%ld%s",
-                            signX,
-                            static_cast<long>(absX / 10),
-                            static_cast<long>(absX % 10),
-                            signY,
-                            static_cast<long>(absY / 10),
-                            static_cast<long>(absY % 10),
-                            calTag);
-    } else {
-      lv_label_set_text_fmt(angleLabel,
-                            "X:%c%ld.%ld\xc2\xb0 Y:%c%ld.%ld\xc2\xb0%s",
-                            signX,
-                            static_cast<long>(absX / 10),
-                            static_cast<long>(absX % 10),
-                            signY,
-                            static_cast<long>(absY / 10),
-                            static_cast<long>(absY % 10),
-                            calTag);
-    }
-    lv_obj_align(angleLabel, nullptr, LV_ALIGN_IN_TOP_MID, 0, 4);
+    lv_label_set_text_fmt(xLabel, "X:%c%ld.%ld\xc2\xb0", signX, static_cast<long>(absX / 10), static_cast<long>(absX % 10));
+    lv_label_set_text_fmt(yLabel, "Y:%c%ld.%ld\xc2\xb0%s", signY, static_cast<long>(absY / 10), static_cast<long>(absY % 10), calTag);
+    lv_obj_align(xLabel, xPill, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_align(yLabel, yPill, LV_ALIGN_CENTER, 0, 0);
     lastTenthsX = tenthsX;
     lastTenthsY = tenthsY;
     lastCalibrated = isCalibrated;

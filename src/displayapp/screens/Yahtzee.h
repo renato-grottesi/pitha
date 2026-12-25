@@ -24,8 +24,6 @@ namespace Pinetime {
         static constexpr uint8_t MaxRolls = 3;
 
         enum class AiLevel : uint8_t {
-          Easy = 0,
-          Med = 1,
           Hard = 2,
         };
 
@@ -123,7 +121,7 @@ namespace Pinetime {
         lv_task_t* taskRefresh = nullptr;
 
         Page currentPage = Page::Menu;
-        AiLevel aiLevel = AiLevel::Med;
+        AiLevel aiLevel = AiLevel::Hard;
         bool hasActiveGame = false;
         bool saveDirty = false;
         bool swipeCancelledTap = false;

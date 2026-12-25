@@ -209,8 +209,13 @@ void DisplayApp::Init() {
   lvgl.Init();
   breatheController.Init();
   lucidController.Init();
-  if (lucidController.IsSleeping()) {
+  lastLucidSleeping = lucidController.IsSleeping();
+  if (systemTask != nullptr) {
+    systemTask->SetLucidSleepActive(lastLucidSleeping);
+  }
+  if (lastLucidSleeping) {
     motorController.SetUiHapticsEnabled(false);
+    ApplyBrightness();
   }
 }
 
@@ -346,6 +351,16 @@ void DisplayApp::Refresh() {
       } else {
         watchFaceHoldActive = false;
         watchFaceHoldTriggered = false;
+      }
+
+      if (lucidController.IsSleeping() != lastLucidSleeping) {
+        lastLucidSleeping = lucidController.IsSleeping();
+        if (systemTask != nullptr) {
+          systemTask->SetLucidSleepActive(lastLucidSleeping);
+        }
+        if (!isDimmed) {
+          ApplyBrightness();
+        }
       }
 
       if (!systemTask->IsSleepDisabled() && IsPastDimTime()) {
@@ -544,6 +559,18 @@ void DisplayApp::Refresh() {
         breatheController.OnTimerDone(motorController, canAccessFlash);
         break;
       }
+      case Messages::StartSleepMeditation: {
+        if (!lucidController.IsSleeping()) {
+          break;
+        }
+        const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
+        lucidController.CancelActiveHrBurst();
+        breatheController.Start(Controllers::BreatheController::Mode::Extended,
+                                Controllers::BreatheController::DurationMinutes[0],
+                                motorController,
+                                canAccessFlash);
+        break;
+      }
       case Messages::LucidTimerDone: {
         const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
         const auto prompt = lucidController.OnTimerDone(motorController, canAccessFlash);
@@ -617,6 +644,9 @@ void DisplayApp::Refresh() {
                 LoadNewScreen(Apps::AtAGlance, DisplayApp::FullRefreshDirections::LeftAnim);
                 break;
               case TouchEvents::DoubleTap:
+                if (lucidController.IsSleeping()) {
+                  PushMessage(Messages::StartSleepMeditation);
+                }
                 PushMessageToSystemTask(System::Messages::GoToSleep);
                 break;
               default:
@@ -1065,8 +1095,11 @@ void DisplayApp::Register(Pinetime::Controllers::HomeAssistantService* haService
 
 void DisplayApp::ApplyBrightness() {
   auto brightness = settingsController.GetBrightness();
-  if (brightness != Controllers::BrightnessController::Levels::Low && brightness != Controllers::BrightnessController::Levels::Medium &&
-      brightness != Controllers::BrightnessController::Levels::High) {
+  if (lucidController.IsSleeping()) {
+    brightness = Controllers::BrightnessController::Levels::Low;
+  } else if (brightness != Controllers::BrightnessController::Levels::Low &&
+             brightness != Controllers::BrightnessController::Levels::Medium &&
+             brightness != Controllers::BrightnessController::Levels::High) {
     brightness = Controllers::BrightnessController::Levels::High;
   }
   brightnessController.Set(brightness);
