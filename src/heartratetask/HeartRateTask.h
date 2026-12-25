@@ -41,7 +41,8 @@ namespace Pinetime {
       enum class States : uint8_t { Disabled, Waiting, BackgroundMeasuring, ForegroundMeasuring };
 #endif
       static void Process(void* instance);
-      void HandleSensorData();
+      bool HandleSensorData();
+      void FinishBackgroundBurst();
       void StartMeasurement();
       void StopMeasurement();
 #ifdef PINETIME_ENABLE_HR_CAL
@@ -60,6 +61,8 @@ namespace Pinetime {
       bool valueCurrentlyShown;
       bool measurementSucceeded;
       bool screenAsleep = false;
+      bool foregroundEnabled = false;
+      uint8_t bgOffWristCount = 0;
       States state = States::Disabled;
       uint16_t count;
 #ifdef PINETIME_ENABLE_HR_CAL

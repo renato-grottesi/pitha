@@ -9,7 +9,9 @@
 using namespace Pinetime::Applications;
 
 namespace {
-  constexpr TickType_t backgroundMeasurementTimeLimit = 30 * configTICK_RATE_HZ;
+  constexpr TickType_t backgroundMeasurementTimeLimit = 25 * configTICK_RATE_HZ;
+  constexpr uint16_t kBackgroundTargetSamples = 3;
+  constexpr uint8_t kBackgroundMaxOffWristTriggers = 2;
 }
 
 std::optional<TickType_t> HeartRateTask::BackgroundMeasurementInterval() const {
@@ -135,78 +137,91 @@ void HeartRateTask::Work() {
         case Messages::GoToSleep:
           screenAsleep = true;
 #ifdef PINETIME_ENABLE_HR_CAL
-          if (state == States::Calibrating || state == States::Disabled) {
-            break;
-          }
-#else
-          if (state == States::Disabled) {
+          if (state == States::Calibrating) {
             break;
           }
 #endif
-          if (controller.KeepRunningWhileSleeping()) {
+          if (foregroundEnabled && controller.KeepRunningWhileSleeping()) {
             break;
           }
-          // State is necessarily ForegroundMeasuring
-          // As previously screen was on and measurement is enabled
-          if (BackgroundMeasurementNeeded()) {
-            newState = States::BackgroundMeasuring;
+          // Leaving HeartRate app and letting the screen sleep ends casual foreground tracking
+          foregroundEnabled = false;
+          if (state == States::Disabled) {
+            break;
+          }
+          if (BackgroundMeasurementInterval().has_value()) {
+            newState = BackgroundMeasurementNeeded() ? States::BackgroundMeasuring : States::Waiting;
           } else {
-            newState = States::Waiting;
+            newState = States::Disabled;
           }
           break;
         case Messages::WakeUp:
           screenAsleep = false;
 #ifdef PINETIME_ENABLE_HR_CAL
-          if (state == States::Calibrating || state == States::Disabled) {
-            break;
-          }
-#else
-          if (state == States::Disabled) {
+          if (state == States::Calibrating) {
             break;
           }
 #endif
-          newState = States::ForegroundMeasuring;
+          // Only run foreground HR on screen wake if explicitly enabled (never just because BG timer is Waiting)
+          if (foregroundEnabled) {
+            newState = States::ForegroundMeasuring;
+          }
           break;
         case Messages::SleepHoldReleased:
           if (screenAsleep && !controller.KeepRunningWhileSleeping() && state == States::ForegroundMeasuring) {
-            if (BackgroundMeasurementNeeded()) {
+            foregroundEnabled = false;
+            if (BackgroundMeasurementInterval().has_value()) {
+              newState = BackgroundMeasurementNeeded() ? States::BackgroundMeasuring : States::Waiting;
+            } else {
+              newState = States::Disabled;
+            }
+          }
+          break;
+        case Messages::RefreshInterval: {
+          if (foregroundEnabled && (!screenAsleep || controller.KeepRunningWhileSleeping())) {
+            break;
+          }
+          const auto period = BackgroundMeasurementInterval();
+          if (period.has_value()) {
+            if (period.value() == 0) {
               newState = States::BackgroundMeasuring;
+            } else if (state == States::Disabled && controller.LastBurstAvg() == 0) {
+              newState = States::Waiting;
+              lastMeasurementTime = xTaskGetTickCount() - period.value();
             } else {
               newState = States::Waiting;
+              lastMeasurementTime = xTaskGetTickCount();
             }
+          } else {
+            newState = States::Disabled;
           }
           break;
-        case Messages::RefreshInterval:
-          if (BackgroundMeasurementInterval().has_value()) {
-            if (state == States::Disabled) {
-              newState = States::Waiting;
-              lastMeasurementTime = xTaskGetTickCount() - BackgroundMeasurementInterval().value();
-            }
-          } else if (state == States::BackgroundMeasuring) {
-            newState = States::Waiting;
-          }
-          break;
+        }
         case Messages::Enable:
+          foregroundEnabled = true;
 #ifdef PINETIME_ENABLE_HR_CAL
           if (state == States::Calibrating) {
             stateBeforeCalibration = States::ForegroundMeasuring;
             break;
           }
 #endif
-          // Can only be enabled when the screen is on
-          // If this constraint is somehow violated, the unexpected state
-          // will self-resolve at the next screen on event
           newState = States::ForegroundMeasuring;
           valueCurrentlyShown = false;
           break;
         case Messages::Disable:
+          foregroundEnabled = false;
 #ifdef PINETIME_ENABLE_HR_CAL
           if (state == States::Calibrating) {
-            stateBeforeCalibration = States::Disabled;
+            stateBeforeCalibration = BackgroundMeasurementInterval().has_value() ? States::Waiting : States::Disabled;
             break;
           }
 #endif
-          newState = States::Disabled;
+          if (BackgroundMeasurementInterval().has_value()) {
+            lastMeasurementTime = xTaskGetTickCount();
+            newState = BackgroundMeasurementNeeded() ? States::BackgroundMeasuring : States::Waiting;
+          } else {
+            newState = States::Disabled;
+          }
           break;
 #ifdef PINETIME_ENABLE_HR_CAL
         case Messages::StartCalibration:
@@ -259,8 +274,13 @@ void HeartRateTask::Work() {
     } else
 #endif
     if (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring) {
-      HandleSensorData();
+      const bool doneBgBurst = HandleSensorData();
       count++;
+      if (doneBgBurst && state == States::BackgroundMeasuring) {
+        FinishBackgroundBurst();
+        StopMeasurement();
+        state = BackgroundMeasurementInterval().has_value() ? States::Waiting : States::Disabled;
+      }
     }
   }
 }
@@ -281,10 +301,22 @@ void HeartRateTask::StartMeasurement() {
   ppg.Reset(true);
   vTaskDelay(pdMS_TO_TICKS(50));
   measurementSucceeded = false;
+  bgOffWristCount = 0;
   burstSum = 0;
   burstCount = 0;
   count = 0;
   measurementStartTime = xTaskGetTickCount();
+}
+
+void HeartRateTask::FinishBackgroundBurst() {
+  const TickType_t now = xTaskGetTickCount();
+  const auto period = BackgroundMeasurementInterval();
+  if (period.has_value() && period.value() > backgroundMeasurementTimeLimit + pdMS_TO_TICKS(2000) &&
+      (now - measurementStartTime) < backgroundMeasurementTimeLimit) {
+    lastMeasurementTime = measurementStartTime;
+  } else {
+    lastMeasurementTime = now;
+  }
 }
 
 void HeartRateTask::StopMeasurement() {
@@ -418,9 +450,13 @@ void HeartRateTask::HandleCalibrationData() {
 }
 #endif
 
-void HeartRateTask::HandleSensorData() {
+bool HeartRateTask::HandleSensorData() {
   const auto sensorData = heartRateSensor.ReadHrsAls();
   UpdateAgc(sensorData.hrs, sensorData.als);
+
+  const auto period = BackgroundMeasurementInterval();
+  const bool isPeriodicBgBurst = (state == States::BackgroundMeasuring && period.has_value() && period.value() > 0);
+  const TickType_t now = xTaskGetTickCount();
 
   const int8_t offWrist =
     ppg.Preprocess(sensorData.hrs, sensorData.als, motionController.X(), motionController.Y(), motionController.Z());
@@ -432,7 +468,12 @@ void HeartRateTask::HandleSensorData() {
     controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
     bpm = 0;
     valueCurrentlyShown = false;
-    return;
+    if (isPeriodicBgBurst) {
+      if (++bgOffWristCount >= kBackgroundMaxOffWristTriggers || (now - measurementStartTime) >= backgroundMeasurementTimeLimit) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // Lock lost or initial buffer fill
@@ -450,15 +491,8 @@ void HeartRateTask::HandleSensorData() {
   }
 
   if (bpm != 0) {
-    // Maintain constant frequency acquisition in background mode
-    // If the last measurement time is set to the start time, then the next measurement
-    // will start exactly one background period after this one
-    // Avoid this if measurement exceeded the time limit (which happens with background intervals <= limit)
-    if (state == States::BackgroundMeasuring && xTaskGetTickCount() - measurementStartTime < backgroundMeasurementTimeLimit) {
-      lastMeasurementTime = measurementStartTime;
-    } else {
-      lastMeasurementTime = xTaskGetTickCount();
-    }
+    bgOffWristCount = 0;
+    lastMeasurementTime = now;
     measurementSucceeded = true;
     valueCurrentlyShown = true;
     if (bpm > 0 && bpm <= 255) {
@@ -468,26 +502,21 @@ void HeartRateTask::HandleSensorData() {
     const float exactBpm = ppg.TrackedBpm();
     const uint16_t bpmTenth = (exactBpm > 0.0f) ? static_cast<uint16_t>(exactBpm * 10.0f + 0.5f) : static_cast<uint16_t>(bpm) * 10U;
     controller.Update(Controllers::HeartRateController::States::Running, bpm, bpmTenth);
-    return;
+    if (isPeriodicBgBurst && burstCount >= kBackgroundTargetSamples) {
+      return true;
+    }
+    return false;
   }
-  // If been measuring for longer than the time limit, set the last measurement time
-  // This allows giving up on background measurement after a while
-  // and also means that background measurement won't begin immediately after
-  // an unsuccessful long foreground measurement
-  if (xTaskGetTickCount() - measurementStartTime > backgroundMeasurementTimeLimit) {
-    // When measuring, propagate failure if no value within the time limit
-    // Prevents stale heart rates from being displayed for >1 background period
-    // Or more than the time limit after switching to screen on (where the last background measurement was successful)
-    // Note: Once a successful measurement is recorded in screen on it will never be cleared
-    // without some other state change e.g. ambient light reset
+
+  if (now - measurementStartTime >= backgroundMeasurementTimeLimit) {
     if (!measurementSucceeded) {
       controller.Update(Controllers::HeartRateController::States::Running, 0);
       valueCurrentlyShown = false;
     }
-    if (state == States::BackgroundMeasuring) {
-      lastMeasurementTime = xTaskGetTickCount() - backgroundMeasurementTimeLimit;
-    } else {
-      lastMeasurementTime = xTaskGetTickCount();
+    if (isPeriodicBgBurst) {
+      return true;
     }
+    lastMeasurementTime = now;
   }
+  return false;
 }

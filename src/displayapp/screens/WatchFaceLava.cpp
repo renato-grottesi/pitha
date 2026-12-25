@@ -837,7 +837,7 @@ __attribute__((optimize("Os"))) void WatchFaceLava::SpawnBlob(LavaBlob& b, float
   b.prevArea = b.currArea;
 }
 
-void WatchFaceLava::InitBlobs() {
+__attribute__((optimize("Os"))) void WatchFaceLava::InitBlobs() {
   const float initYs[3] = {84.0f, 148.0f, 214.0f};
   for (int i = 0; i < MaxBlobs; ++i) {
     blobs[i] = LavaBlob {};

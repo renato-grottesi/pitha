@@ -9,6 +9,7 @@ import struct
 import time
 from typing import Any, Callable
 
+import aiohttp
 from bleak import BleakClient
 from bleak.exc import BleakError
 from bleak_retry_connector import (
@@ -32,6 +33,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, ServiceCall, State, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import (
     async_call_later,
@@ -39,7 +41,7 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 from homeassistant.helpers.storage import Store
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 
 from .const import (
     ANS_NEW_ALERT_UUID,
@@ -65,6 +67,8 @@ from .const import (
     HA_STATE_CHAR_UUID,
     HEART_RATE_CHAR_UUID,
     METRICS_SYNC_INTERVAL_SECONDS,
+    POWER_DAT_PATH,
+    POWER_SYNC_INTERVAL_SECONDS,
     STEP_COUNT_CHAR_UUID,
     TV_MOVIE_SCENE_CODE,
     TV_REMOTE_COMMANDS,
@@ -80,11 +84,14 @@ from .metrics import (
     epoch_day_to_iso,
     format_ans_alert,
     is_silent_mobile_command,
+    normalize_power_level,
     pack_calendar_dat,
+    pack_power_dat,
     parse_breathe_dat,
     parse_calendar_header_dat,
     parse_lucid_header_dat,
     parse_lucid_hist_dat,
+    parse_power_header_dat,
     parse_steps_dat,
 )
 
@@ -263,6 +270,7 @@ class PineTimeCoordinator:
         self._fs_lock = asyncio.Lock()
         self._metrics_sync_lock = asyncio.Lock()
         self._calendar_sync_lock = asyncio.Lock()
+        self._power_sync_lock = asyncio.Lock()
         self._fs_rx_queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._connect_task: asyncio.Task[None] | None = None
         self._Stopping = False
@@ -277,6 +285,8 @@ class PineTimeCoordinator:
         self._last_metrics_sync_monotonic: float = 0.0
         self._last_calendar_crc: int | None = None
         self._last_calendar_sync_monotonic: float = 0.0
+        self._last_power_key: tuple[int, int, int] | None = None
+        self._last_power_sync_monotonic: float = 0.0
 
         # Auto Away presence state (persisted in _metrics_store)
         self.auto_away_enabled: bool = True
@@ -406,6 +416,13 @@ class PineTimeCoordinator:
                 self.hass.async_create_task(
                     self.async_sync_calendar_to_watch(force=False)
                 )
+            if (
+                now_mono - self._last_power_sync_monotonic
+                >= POWER_SYNC_INTERVAL_SECONDS
+            ):
+                self.hass.async_create_task(
+                    self.async_sync_power_to_watch(force=False)
+                )
 
     async def async_stop(self) -> None:
         """Disconnect and clean up callbacks."""
@@ -453,9 +470,15 @@ class PineTimeCoordinator:
         self._notify_listeners()
         self._last_sent_payloads.clear()
         self._last_calendar_crc = None
+        self._last_power_key = None
         await self.async_sync_all_to_watch(force=True)
         if self._client and self._client.is_connected:
-            self.hass.async_create_task(self.async_sync_calendar_to_watch(force=False))
+            self.hass.async_create_task(self._async_reload_fs_sync())
+
+    async def _async_reload_fs_sync(self) -> None:
+        """Re-sync LittleFS calendar and electricity data after options change."""
+        await self.async_sync_calendar_to_watch(force=False)
+        await self.async_sync_power_to_watch(force=False)
 
     def _setup_entity_tracking(self) -> None:
         """Track state changes of linked Home Assistant entities."""
@@ -1978,9 +2001,10 @@ class PineTimeCoordinator:
                         pass
 
     async def _async_post_connect_fs_sync(self) -> None:
-        """Sequentially pull LittleFS health metrics, then push offline /calendar.dat."""
+        """Sequentially pull LittleFS health metrics, then push offline /calendar.dat and /power.dat."""
         await self.async_sync_metrics_from_watch()
         await self.async_sync_calendar_to_watch(force=False)
+        await self.async_sync_power_to_watch(force=False)
 
     def _resolve_calendar_entities(self) -> list[str]:
         """Return configured calendar_entities, or all active calendar.* states if unset."""
@@ -2126,6 +2150,438 @@ class PineTimeCoordinator:
                     "Synced %d calendar events (%d B, crc=0x%08x) to PineTime %s",
                     packed_count,
                     len(cal_bytes),
+                    payload_crc32,
+                    self.address,
+                )
+                return True
+
+            return False
+
+    @staticmethod
+    def _electricity_prefix_from_entity(entity_id: str) -> str:
+        """Extract <prefix> between 'sensor.' and '_electricity_price'."""
+        obj_id = entity_id.split(".", 1)[1] if "." in entity_id else entity_id
+        if obj_id.endswith("_electricity_price"):
+            return obj_id[: -len("_electricity_price")]
+        return obj_id
+
+    def _read_numeric_state(self, entity_id: str) -> float | None:
+        """Return float state of an HA entity, or None if unavailable/non-numeric."""
+        st = self.hass.states.get(entity_id)
+        if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return None
+        try:
+            return float(st.state)
+        except (ValueError, TypeError):
+            return None
+
+    def _resolve_electricity_price_entities(self) -> list[str]:
+        """Resolve 1-2 electricity price sensors (configured or auto-detected)."""
+        configured = self.entry.options.get("electricity_price_entities")
+        if isinstance(configured, (list, tuple)) and configured:
+            resolved: list[str] = []
+            for ent in configured:
+                if not isinstance(ent, str) or not ent.startswith("sensor."):
+                    continue
+                if ent in resolved:
+                    continue
+                st = self.hass.states.get(ent)
+                if st is not None and st.state != STATE_UNAVAILABLE:
+                    resolved.append(ent)
+                if len(resolved) >= 2:
+                    break
+            return resolved
+
+        candidates = [
+            st
+            for st in self.hass.states.async_all("sensor")
+            if st.entity_id.endswith("_electricity_price")
+            and st.state != STATE_UNAVAILABLE
+        ]
+        if not candidates:
+            return []
+
+        loc_raw = (self.hass.config.location_name or "").strip()
+        loc_slug = slugify(loc_raw) if loc_raw else ""
+        if loc_slug and loc_raw.lower() != "home" and loc_slug != "home":
+            loc_matches = sorted(
+                st.entity_id
+                for st in candidates
+                if loc_slug in st.entity_id.split(".", 1)[1]
+            )
+            if loc_matches:
+                return loc_matches[:2]
+
+        best_ent: str | None = None
+        best_cons = float("-inf")
+        for st in sorted(candidates, key=lambda item: item.entity_id):
+            prefix = self._electricity_prefix_from_entity(st.entity_id)
+            cons = self._read_numeric_state(
+                f"sensor.{prefix}_monthly_net_consumption"
+            )
+            score = cons if cons is not None else -1.0
+            if best_ent is None or score > best_cons:
+                best_cons = score
+                best_ent = st.entity_id
+
+        return [best_ent] if best_ent else []
+
+    def _get_tibber_access_token(self) -> str | None:
+        """Read the OAuth/API token from Home Assistant's loaded tibber config entry."""
+        for entry in self.hass.config_entries.async_entries("tibber"):
+            data = entry.data or {}
+            tok = data.get("access_token")
+            if isinstance(tok, str) and tok.strip():
+                return tok.strip()
+            oauth_tok = data.get("token")
+            if isinstance(oauth_tok, dict):
+                inner = oauth_tok.get("access_token")
+                if isinstance(inner, str) and inner.strip():
+                    return inner.strip()
+        return None
+
+    async def _async_fetch_tibber_gql_homes(self) -> list[dict[str, Any]] | None:
+        """Query 48h today+tomorrow priceInfo from Tibber GraphQL API (never logs tokens/nicknames)."""
+        token = self._get_tibber_access_token()
+        if not token:
+            return None
+        query = (
+            "{ viewer { homes { appNickname currentSubscription { "
+            "priceInfo { today { total startsAt level } tomorrow { total startsAt level } } "
+            "} } } }"
+        )
+        session = async_get_clientsession(self.hass)
+        try:
+            async with session.post(
+                "https://api.tibber.com/v1-beta/gql",
+                json={"query": query},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
+                if resp.status != 200:
+                    _LOGGER.debug(
+                        "Tibber GraphQL returned HTTP %d; falling back", resp.status
+                    )
+                    return None
+                payload = await resp.json()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Tibber GraphQL price request failed; falling back")
+            return None
+
+        if not isinstance(payload, dict):
+            return None
+        viewer = (payload.get("data") or {}).get("viewer")
+        if not isinstance(viewer, dict):
+            return None
+        homes = viewer.get("homes")
+        if not isinstance(homes, list):
+            return None
+
+        active_homes: list[dict[str, Any]] = []
+        for h in homes:
+            if not isinstance(h, dict):
+                continue
+            sub = h.get("currentSubscription")
+            if isinstance(sub, dict) and isinstance(sub.get("priceInfo"), dict):
+                active_homes.append(h)
+        return active_homes or None
+
+    async def _async_fetch_tibber_service_prices(
+        self, start_dt: datetime, end_dt: datetime
+    ) -> dict[str, Any] | None:
+        """Fallback to Home Assistant's tibber.get_prices service."""
+        if not self.hass.services.has_service("tibber", "get_prices"):
+            return None
+        for svc_data in (
+            {"start": start_dt.isoformat(), "end": end_dt.isoformat()},
+            {},
+        ):
+            try:
+                resp = await self.hass.services.async_call(
+                    "tibber",
+                    "get_prices",
+                    svc_data,
+                    blocking=True,
+                    return_response=True,
+                )
+                if isinstance(resp, dict) and isinstance(resp.get("prices"), dict):
+                    return resp["prices"]
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+
+    @staticmethod
+    def _bucketize_hourly_price_slots(
+        raw_items: list[dict[str, Any]],
+        today_date: date,
+    ) -> tuple[list[float | None], list[int | None]]:
+        """Bucketize hourly or quarter-hourly price items into 48 local hourly slots."""
+        price_buckets: list[list[float]] = [[] for _ in range(48)]
+        level_buckets: list[list[int]] = [[] for _ in range(48)]
+
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            ts_raw = (
+                item.get("startsAt")
+                or item.get("start_time")
+                or item.get("starts_at")
+            )
+            val_raw = (
+                item.get("total")
+                if item.get("total") is not None
+                else item.get("price")
+            )
+            if not ts_raw or val_raw is None:
+                continue
+            parsed_dt = dt_util.parse_datetime(str(ts_raw))
+            if parsed_dt is None:
+                continue
+            try:
+                price_val = float(val_raw)
+            except (ValueError, TypeError):
+                continue
+            local_dt = dt_util.as_local(parsed_dt)
+            day_off = (local_dt.date() - today_date).days
+            if day_off not in (0, 1):
+                continue
+            slot = day_off * 24 + local_dt.hour
+            if 0 <= slot < 48:
+                price_buckets[slot].append(price_val)
+                lvl_norm = normalize_power_level(item.get("level"))
+                if lvl_norm is not None:
+                    level_buckets[slot].append(lvl_norm)
+
+        prices_kr: list[float | None] = [None] * 48
+        levels: list[int | None] = [None] * 48
+        for slot in range(48):
+            if price_buckets[slot]:
+                prices_kr[slot] = sum(price_buckets[slot]) / len(price_buckets[slot])
+            if level_buckets[slot]:
+                levels[slot] = max(
+                    0,
+                    min(
+                        3,
+                        round(sum(level_buckets[slot]) / len(level_buckets[slot])),
+                    ),
+                )
+        return prices_kr, levels
+
+    def _match_gql_home_for_sensor(
+        self,
+        st: State | None,
+        prefix: str,
+        meter_idx: int,
+        gql_homes: list[dict[str, Any]],
+        all_price_count: int,
+    ) -> dict[str, Any] | None:
+        """Match a price sensor state to a viewer.homes entry by app_nickname or index."""
+        attr_nick = (
+            str(st.attributes.get("app_nickname") or "").strip()
+            if st is not None
+            else ""
+        )
+        if attr_nick:
+            target_low = attr_nick.lower()
+            for h in gql_homes:
+                h_nick = str(h.get("appNickname") or "").strip()
+                if h_nick and h_nick.lower() == target_low:
+                    return h
+
+        for h in gql_homes:
+            h_nick = str(h.get("appNickname") or "").strip()
+            h_slug = slugify(h_nick) if h_nick else ""
+            if h_slug and (h_slug == prefix or h_slug in prefix):
+                return h
+
+        if len(gql_homes) == 1 and all_price_count <= 1:
+            return gql_homes[0]
+        if meter_idx < len(gql_homes) and not attr_nick:
+            return gql_homes[meter_idx]
+        return None
+
+    def _match_service_prices_for_sensor(
+        self,
+        st: State | None,
+        prefix: str,
+        meter_idx: int,
+        svc_prices: dict[str, Any],
+        all_price_count: int,
+    ) -> list[dict[str, Any]] | None:
+        """Match a price sensor state to a home list in tibber.get_prices response."""
+        attr_nick = (
+            str(st.attributes.get("app_nickname") or "").strip()
+            if st is not None
+            else ""
+        )
+        if attr_nick:
+            target_low = attr_nick.lower()
+            for home_key, items in svc_prices.items():
+                if (
+                    isinstance(items, list)
+                    and str(home_key).strip().lower() == target_low
+                ):
+                    return items
+
+        for home_key, items in svc_prices.items():
+            if not isinstance(items, list):
+                continue
+            k_slug = slugify(str(home_key))
+            if k_slug and (k_slug == prefix or k_slug in prefix):
+                return items
+
+        entries = [v for v in svc_prices.values() if isinstance(v, list)]
+        if len(entries) == 1 and all_price_count <= 1:
+            return entries[0]
+        if meter_idx < len(entries) and not attr_nick:
+            return entries[meter_idx]
+        return None
+
+    async def async_sync_power_to_watch(self, force: bool = False) -> bool:
+        """Fetch 48h Tibber prices + monthly totals and sync 320 B /power.dat when changed."""
+        if self._Stopping or self._power_sync_lock.locked():
+            return False
+        client = self._client
+        if not client or not client.is_connected:
+            return False
+
+        async with self._power_sync_lock:
+            if self._Stopping or not self._client or not self._client.is_connected:
+                return False
+
+            price_entities = self._resolve_electricity_price_entities()
+            if not price_entities:
+                self._last_power_sync_monotonic = time.monotonic()
+                return True
+
+            all_price_count = sum(
+                1
+                for st in self.hass.states.async_all("sensor")
+                if st.entity_id.endswith("_electricity_price")
+                and st.state != STATE_UNAVAILABLE
+            )
+
+            now_local = dt_util.now()
+            today_date = now_local.date()
+            today_epoch_day = (today_date - date(1970, 1, 1)).days
+            start_dt = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+            end_dt = start_dt + timedelta(days=2)
+
+            gql_homes = await self._async_fetch_tibber_gql_homes()
+            svc_prices: dict[str, Any] | None = None
+            svc_attempted = False
+
+            meter_dicts: list[dict[str, Any]] = []
+            for idx, ent_id in enumerate(price_entities[:2]):
+                st = self.hass.states.get(ent_id)
+                prefix = self._electricity_prefix_from_entity(ent_id)
+
+                prices_kr: list[float | None] = [None] * 48
+                levels: list[int | None] = [None] * 48
+                got_slots = False
+
+                if gql_homes:
+                    matched_home = self._match_gql_home_for_sensor(
+                        st, prefix, idx, gql_homes, all_price_count
+                    )
+                    if matched_home is not None:
+                        p_info = (
+                            matched_home.get("currentSubscription") or {}
+                        ).get("priceInfo") or {}
+                        raw_slots: list[dict[str, Any]] = []
+                        if isinstance(p_info.get("today"), list):
+                            raw_slots.extend(p_info["today"])
+                        if isinstance(p_info.get("tomorrow"), list):
+                            raw_slots.extend(p_info["tomorrow"])
+                        prices_kr, levels = self._bucketize_hourly_price_slots(
+                            raw_slots, today_date
+                        )
+                        got_slots = any(v is not None for v in prices_kr)
+
+                if not got_slots:
+                    if not svc_attempted:
+                        svc_attempted = True
+                        svc_prices = await self._async_fetch_tibber_service_prices(
+                            start_dt, end_dt
+                        )
+                    if svc_prices:
+                        matched_items = self._match_service_prices_for_sensor(
+                            st, prefix, idx, svc_prices, all_price_count
+                        )
+                        if matched_items:
+                            prices_kr, levels = self._bucketize_hourly_price_slots(
+                                matched_items, today_date
+                            )
+                            got_slots = any(v is not None for v in prices_kr)
+
+                if not got_slots:
+                    cur_price = self._read_numeric_state(ent_id)
+                    if cur_price is not None:
+                        prices_kr[now_local.hour] = cur_price
+                        levels[now_local.hour] = normalize_power_level(
+                            st.attributes.get("price_level") if st is not None else None
+                        )
+
+                meter_dicts.append(
+                    {
+                        "prices_kr": prices_kr,
+                        "levels": levels,
+                        "month_kwh": self._read_numeric_state(
+                            f"sensor.{prefix}_monthly_net_consumption"
+                        ),
+                        "month_cost_kr": self._read_numeric_state(
+                            f"sensor.{prefix}_monthly_cost"
+                        ),
+                        "peak_hour_kwh": self._read_numeric_state(
+                            f"sensor.{prefix}_monthly_peak_hour_consumption"
+                        ),
+                    }
+                )
+
+            power_bytes, payload_crc32, meter_count = pack_power_dat(
+                meter_dicts, today_epoch_day
+            )
+            cache_key = (today_epoch_day, payload_crc32, meter_count)
+
+            if not force and self._last_power_key == cache_key:
+                self._last_power_sync_monotonic = time.monotonic()
+                return True
+
+            if not force and self._last_power_key is None:
+                hdr_res = await self.async_read_watch_file_header(
+                    POWER_DAT_PATH, max_bytes=16
+                )
+                if hdr_res is not None:
+                    hdr_raw, watch_totallen = hdr_res
+                    hdr_parsed = parse_power_header_dat(hdr_raw)
+                    if (
+                        hdr_parsed is not None
+                        and watch_totallen == len(power_bytes)
+                        and hdr_parsed["meter_count"] == meter_count
+                        and hdr_parsed["today_epoch_day"] == today_epoch_day
+                        and hdr_parsed["payload_crc32"] == payload_crc32
+                    ):
+                        self._last_power_key = cache_key
+                        self._last_power_sync_monotonic = time.monotonic()
+                        _LOGGER.debug(
+                            "PineTime /power.dat already current (day=%d, crc=0x%08x, meters=%d)",
+                            today_epoch_day,
+                            payload_crc32,
+                            meter_count,
+                        )
+                        return True
+
+            if await self._async_fs_write_file(POWER_DAT_PATH, power_bytes):
+                self._last_power_key = cache_key
+                self._last_power_sync_monotonic = time.monotonic()
+                _LOGGER.info(
+                    "Synced %d electricity meter(s) (%d B, day=%d, crc=0x%08x) to PineTime %s",
+                    meter_count,
+                    len(power_bytes),
+                    today_epoch_day,
                     payload_crc32,
                     self.address,
                 )

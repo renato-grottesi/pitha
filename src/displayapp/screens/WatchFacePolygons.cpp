@@ -288,7 +288,7 @@ void WatchFacePolygons::OnDisplayWake() {
   lastStepTick = xTaskGetTickCount();
 }
 
-void WatchFacePolygons::StepShapes(uint32_t dtMs) {
+__attribute__((optimize("Os"))) void WatchFacePolygons::StepShapes(uint32_t dtMs) {
   std::memcpy(prevQuadPts, quadPts, sizeof(quadPts));
   std::memcpy(prevHexPts, hexPts, sizeof(hexPts));
   std::memcpy(prevTriPts, triPts, sizeof(triPts));

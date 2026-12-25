@@ -9,6 +9,7 @@
 #include "displayapp/screens/Lucid.h"
 #include "displayapp/screens/BubbleLevel.h"
 #include "displayapp/screens/Calendar.h"
+#include "displayapp/screens/Electricity.h"
 #include "displayapp/screens/SolarCompass.h"
 #include "displayapp/screens/Calculator.h"
 #include "displayapp/screens/CookingTimer.h"

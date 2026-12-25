@@ -642,3 +642,218 @@ def parse_calendar_dat(data: bytes) -> dict[str, Any] | None:
             }
         )
     return {**hdr, "events": events}
+
+
+# /power.dat binary format (16 B PowerHeader + 2 x 152 B PowerMeter = 320 B fixed)
+POWER_MAGIC = 0x31525750  # "PWR1" in little-endian ('P','W','R','1')
+POWER_VERSION = 1
+POWER_MAX_METERS = 2
+POWER_HOURS = 48
+POWER_UNAVAILABLE_U16 = 0xFFFF
+POWER_UNAVAILABLE_U8 = 0xFF
+
+POWER_HEADER_STRUCT = struct.Struct("<IBBHII")  # 16 bytes
+POWER_METER_STRUCT = struct.Struct("<48H48BHHHH")  # 152 bytes
+POWER_FILE_SIZE = POWER_HEADER_STRUCT.size + POWER_MAX_METERS * POWER_METER_STRUCT.size  # 320 bytes
+
+POWER_LEVEL_MAP: dict[str, int] = {
+    "VERY_CHEAP": 0,
+    "CHEAP": 0,
+    "NORMAL": 1,
+    "EXPENSIVE": 2,
+    "VERY_EXPENSIVE": 3,
+}
+
+
+def normalize_power_level(raw_level: Any) -> int | None:
+    """Normalize a Tibber price level string or int into 0..3, or None if unknown."""
+    if raw_level is None:
+        return None
+    if isinstance(raw_level, bool):
+        return None
+    if isinstance(raw_level, int):
+        return raw_level if 0 <= raw_level <= 3 else None
+    if isinstance(raw_level, str):
+        return POWER_LEVEL_MAP.get(raw_level.strip().upper())
+    return None
+
+
+def classify_power_level(price_ore: int, day_avg_ore: float) -> int:
+    """Classify an hourly øre price relative to its 24h daily average."""
+    if price_ore == POWER_UNAVAILABLE_U16 or price_ore < 0:
+        return POWER_UNAVAILABLE_U8
+    if day_avg_ore <= 0:
+        return 0 if price_ore == 0 else 1
+    ratio = price_ore / day_avg_ore
+    if ratio < 0.75:
+        return 0
+    if ratio < 1.10:
+        return 1
+    if ratio < 1.40:
+        return 2
+    return 3
+
+
+def _to_optional_u16(val: Any, scale: float = 1.0) -> int:
+    """Convert an optional numeric value into a clamped uint16 (0xFFFF = unavailable)."""
+    if val is None or isinstance(val, bool):
+        return POWER_UNAVAILABLE_U16
+    if isinstance(val, int) and scale == 1.0 and val == POWER_UNAVAILABLE_U16:
+        return POWER_UNAVAILABLE_U16
+    try:
+        scaled = round(float(val) * scale)
+    except (ValueError, TypeError):
+        return POWER_UNAVAILABLE_U16
+    return max(0, min(0xFFFE, int(scaled)))
+
+
+def _pack_single_power_meter(meter: dict[str, Any] | None) -> bytes:
+    """Pack a single 152-byte PowerMeter payload."""
+    if meter is None:
+        return POWER_METER_STRUCT.pack(
+            *([POWER_UNAVAILABLE_U16] * POWER_HOURS),
+            *([POWER_UNAVAILABLE_U8] * POWER_HOURS),
+            POWER_UNAVAILABLE_U16,
+            POWER_UNAVAILABLE_U16,
+            POWER_UNAVAILABLE_U16,
+            0,
+        )
+
+    prices_ore: list[int] = [POWER_UNAVAILABLE_U16] * POWER_HOURS
+    if "prices_ore" in meter and isinstance(meter["prices_ore"], (list, tuple)):
+        src_ore = meter["prices_ore"]
+        for i in range(min(POWER_HOURS, len(src_ore))):
+            v = src_ore[i]
+            if v is None or (isinstance(v, int) and v == POWER_UNAVAILABLE_U16):
+                prices_ore[i] = POWER_UNAVAILABLE_U16
+            else:
+                prices_ore[i] = _to_optional_u16(v, 1.0)
+    elif "prices_kr" in meter and isinstance(meter["prices_kr"], (list, tuple)):
+        src_kr = meter["prices_kr"]
+        for i in range(min(POWER_HOURS, len(src_kr))):
+            prices_ore[i] = _to_optional_u16(src_kr[i], 100.0)
+
+    day0_valid = [p for p in prices_ore[:24] if p != POWER_UNAVAILABLE_U16]
+    day1_valid = [p for p in prices_ore[24:] if p != POWER_UNAVAILABLE_U16]
+    day0_avg = (sum(day0_valid) / len(day0_valid)) if day0_valid else 0.0
+    day1_avg = (sum(day1_valid) / len(day1_valid)) if day1_valid else 0.0
+
+    raw_levels = meter.get("levels")
+    raw_levels_seq = raw_levels if isinstance(raw_levels, (list, tuple)) else ()
+    levels: list[int] = [POWER_UNAVAILABLE_U8] * POWER_HOURS
+    for i in range(POWER_HOURS):
+        if prices_ore[i] == POWER_UNAVAILABLE_U16:
+            levels[i] = POWER_UNAVAILABLE_U8
+            continue
+        norm_lvl = (
+            normalize_power_level(raw_levels_seq[i])
+            if i < len(raw_levels_seq)
+            else None
+        )
+        if norm_lvl is not None:
+            levels[i] = norm_lvl
+        else:
+            levels[i] = classify_power_level(
+                prices_ore[i], day0_avg if i < 24 else day1_avg
+            )
+
+    month_kwh = _to_optional_u16(meter.get("month_kwh"), 1.0)
+    month_cost_kr = _to_optional_u16(meter.get("month_cost_kr"), 1.0)
+    if meter.get("peak_hour_centi_kwh") is not None:
+        peak_centi = _to_optional_u16(meter.get("peak_hour_centi_kwh"), 1.0)
+    else:
+        peak_centi = _to_optional_u16(meter.get("peak_hour_kwh"), 100.0)
+
+    return POWER_METER_STRUCT.pack(
+        *prices_ore,
+        *levels,
+        month_kwh,
+        month_cost_kr,
+        peak_centi,
+        0,
+    )
+
+
+def pack_power_dat(
+    meters: list[dict[str, Any]],
+    today_epoch_day: int,
+) -> tuple[bytes, int, int]:
+    """Pack 1-2 electricity meters into the fixed 320-byte /power.dat binary format.
+
+    Returns (binary_blob, payload_crc32, meter_count).
+    """
+    valid_meters = [m for m in meters if isinstance(m, dict)][:POWER_MAX_METERS]
+    if not valid_meters:
+        raise ValueError("pack_power_dat requires 1 or 2 meter dicts")
+    meter_count = len(valid_meters)
+
+    m0_bytes = _pack_single_power_meter(valid_meters[0])
+    m1_bytes = _pack_single_power_meter(valid_meters[1] if meter_count >= 2 else None)
+    payload = m0_bytes + m1_bytes
+    payload_crc32 = zlib.crc32(payload) & 0xFFFFFFFF
+    header = POWER_HEADER_STRUCT.pack(
+        POWER_MAGIC,
+        POWER_VERSION,
+        meter_count,
+        0,
+        today_epoch_day & 0xFFFFFFFF,
+        payload_crc32,
+    )
+    return header + payload, payload_crc32, meter_count
+
+
+def parse_power_header_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse the 16-byte /power.dat header."""
+    if len(data) < POWER_HEADER_STRUCT.size:
+        return None
+    magic, version, meter_count, reserved, today_epoch_day, payload_crc32 = (
+        POWER_HEADER_STRUCT.unpack_from(data, 0)
+    )
+    if (
+        magic != POWER_MAGIC
+        or version != POWER_VERSION
+        or meter_count < 1
+        or meter_count > POWER_MAX_METERS
+    ):
+        return None
+    return {
+        "version": version,
+        "meter_count": meter_count,
+        "reserved": reserved,
+        "today_epoch_day": today_epoch_day,
+        "payload_crc32": payload_crc32,
+    }
+
+
+def parse_power_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse and CRC32-verify a complete 320-byte /power.dat binary blob."""
+    hdr = parse_power_header_dat(data)
+    if hdr is None or len(data) != POWER_FILE_SIZE:
+        return None
+    payload = data[POWER_HEADER_STRUCT.size :]
+    if (zlib.crc32(payload) & 0xFFFFFFFF) != hdr["payload_crc32"]:
+        return None
+
+    meters: list[dict[str, Any]] = []
+    for idx in range(POWER_MAX_METERS):
+        unpacked = POWER_METER_STRUCT.unpack_from(
+            payload, idx * POWER_METER_STRUCT.size
+        )
+        prices_ore = list(unpacked[:48])
+        levels = list(unpacked[48:96])
+        month_kwh, month_cost_kr, peak_hour_centi_kwh, reserved = unpacked[96:]
+        meters.append(
+            {
+                "prices_ore": prices_ore,
+                "levels": levels,
+                "month_kwh": month_kwh,
+                "month_cost_kr": month_cost_kr,
+                "peak_hour_centi_kwh": peak_hour_centi_kwh,
+                "reserved": reserved,
+            }
+        )
+    return {
+        **hdr,
+        "meters": meters[: hdr["meter_count"]],
+        "raw_meters": meters,
+    }

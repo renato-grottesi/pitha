@@ -93,6 +93,57 @@ namespace Pinetime::Applications::Screens::GameMenu {
     lv_draw_label(&coords, clipArea, &dsc, txt, nullptr);
   }
 
+  lv_coord_t MeasureText(const char* txt, const lv_font_t* font) {
+    if (txt == nullptr || txt[0] == '\0') {
+      return 0;
+    }
+    return _lv_txt_get_width(txt, static_cast<uint32_t>(std::strlen(txt)), font, 0, LV_TXT_FLAG_NONE);
+  }
+
+  void DrawTextLeft(lv_coord_t x,
+                    lv_coord_t y1,
+                    lv_coord_t y2,
+                    const lv_area_t* clipArea,
+                    const lv_font_t* font,
+                    lv_color_t color,
+                    const char* txt) {
+    if (txt == nullptr || txt[0] == '\0') {
+      return;
+    }
+    const lv_coord_t h = lv_font_get_line_height(font);
+    const lv_coord_t y = static_cast<lv_coord_t>(y1 + (y2 - y1 + 1 - h) / 2);
+    lv_draw_label_dsc_t dsc;
+    lv_draw_label_dsc_init(&dsc);
+    dsc.font = font;
+    dsc.color = color;
+    dsc.opa = LV_OPA_COVER;
+    dsc.flag = LV_TXT_FLAG_EXPAND;
+    const lv_area_t coords = {x, y, 239, 239};
+    lv_draw_label(&coords, clipArea, &dsc, txt, nullptr);
+  }
+
+  void DrawTextRight(lv_coord_t rx,
+                     lv_coord_t y1,
+                     lv_coord_t y2,
+                     const lv_area_t* clipArea,
+                     const lv_font_t* font,
+                     lv_color_t color,
+                     const char* txt) {
+    const lv_coord_t w = MeasureText(txt, font);
+    DrawTextLeft(static_cast<lv_coord_t>(rx - w), y1, y2, clipArea, font, color, txt);
+  }
+
+  void DrawPillBox(const lv_area_t& box,
+                   const lv_area_t* clipArea,
+                   lv_color_t bg,
+                   lv_color_t border,
+                   lv_coord_t radius,
+                   lv_color_t textCol,
+                   const char* txt) {
+    DrawFilledRect(box, clipArea, bg, radius, 1, border);
+    DrawTextCenter(box, clipArea, &jetbrains_mono_14, textCol, txt);
+  }
+
   void DrawPadlock(lv_coord_t cx, lv_coord_t topY, const lv_area_t* clipArea, lv_color_t color) {
     DrawOutlineRect({static_cast<lv_coord_t>(cx - 5), topY, static_cast<lv_coord_t>(cx + 5), static_cast<lv_coord_t>(topY + 11)},
                     clipArea,

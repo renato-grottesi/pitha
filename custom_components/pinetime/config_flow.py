@@ -123,6 +123,10 @@ class PineTimeOptionsFlow(OptionsFlow):
                     cleaned[k] = v.strip()[:12]
                 elif k == "away_grace_seconds":
                     cleaned[k] = max(10, min(600, int(v)))
+                elif k == "electricity_price_entities" and isinstance(v, list):
+                    cleaned_ents = [str(x) for x in v if x][:2]
+                    if cleaned_ents:
+                        cleaned[k] = cleaned_ents
                 elif k.endswith("_name") and isinstance(v, str):
                     cleaned[k] = v.strip()[:8]
                 else:
@@ -213,6 +217,19 @@ class PineTimeOptionsFlow(OptionsFlow):
         )
         schema_dict[cal_ents_key] = selector.EntitySelector(
             selector.EntitySelectorConfig(domain=["calendar"], multiple=True)
+        )
+
+        elec_ents_val = opts.get("electricity_price_entities")
+        elec_ents_key = (
+            vol.Optional(
+                "electricity_price_entities",
+                description={"suggested_value": elec_ents_val},
+            )
+            if elec_ents_val
+            else vol.Optional("electricity_price_entities")
+        )
+        schema_dict[elec_ents_key] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["sensor"], multiple=True)
         )
 
         schema_dict[

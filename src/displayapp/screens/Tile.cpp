@@ -272,6 +272,9 @@ Tile::Tile(uint8_t screenID,
     const lv_color_t bg = valid ? BentoUi::kSurface : BentoUi::kBarBg;
     const lv_color_t border = valid ? BentoUi::kBorder : BentoUi::kBarBorder;
 
+    const lv_font_t* iconFont =
+      (applications[i].application == Apps::Electricity) ? &fontawesome_weathericons : &jetbrains_mono_bold_20;
+
     if (valid) {
       const lv_design_cb_t customIconCb = GetCustomTileIconCb(applications[i].application);
       if (customIconCb != nullptr) {
@@ -283,12 +286,12 @@ Tile::Tile(uint8_t screenID,
         lv_obj_set_design_cb(ico, customIconCb);
       } else {
         tileBtns[i] = BentoUi::MakeLabeledButton(
-          lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1, applications[i].icon, LV_COLOR_WHITE, &jetbrains_mono_bold_20, this, TileBtnEventCb);
+          lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1, applications[i].icon, LV_COLOR_WHITE, iconFont, this, TileBtnEventCb);
       }
     } else {
       tileBtns[i] = BentoUi::MakeCard(lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1);
       if (applications[i].application != Apps::None && applications[i].icon != nullptr) {
-        lv_obj_t* lbl = BentoUi::MakeLabel(tileBtns[i], applications[i].icon, BentoUi::kDotOff, &jetbrains_mono_bold_20);
+        lv_obj_t* lbl = BentoUi::MakeLabel(tileBtns[i], applications[i].icon, BentoUi::kDotOff, iconFont);
         lv_obj_align(lbl, tileBtns[i], LV_ALIGN_CENTER, 0, 0);
       }
     }

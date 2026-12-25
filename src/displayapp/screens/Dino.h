@@ -20,6 +20,8 @@ namespace Pinetime::Applications::Screens {
 
     void Refresh() override;
     bool OnButtonPushed() override;
+    bool OnTouchEvent(TouchEvents event) override;
+    bool OnTouchEvent(uint16_t x, uint16_t y) override;
     lv_design_res_t OnDesign(const lv_area_t* clipArea, lv_design_mode_t mode);
     void OnEvent(lv_obj_t* obj, lv_event_t event);
 
@@ -68,6 +70,7 @@ namespace Pinetime::Applications::Screens {
     bool isDucking = false;
     bool onGround = true;
     uint8_t jumpHoldTicks = 0;
+    uint8_t swipeDuckTicks = 0;
     uint8_t debounceTicks = 0;
     uint8_t flashTicks = 0;
     uint16_t animTicks = 0;

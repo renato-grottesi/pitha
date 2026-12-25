@@ -49,6 +49,28 @@ namespace Pinetime::Applications::Screens::GameMenu {
                       const lv_font_t* font,
                       lv_color_t color,
                       const char* txt);
+  lv_coord_t MeasureText(const char* txt, const lv_font_t* font);
+  void DrawTextLeft(lv_coord_t x,
+                    lv_coord_t y1,
+                    lv_coord_t y2,
+                    const lv_area_t* clipArea,
+                    const lv_font_t* font,
+                    lv_color_t color,
+                    const char* txt);
+  void DrawTextRight(lv_coord_t rx,
+                     lv_coord_t y1,
+                     lv_coord_t y2,
+                     const lv_area_t* clipArea,
+                     const lv_font_t* font,
+                     lv_color_t color,
+                     const char* txt);
+  void DrawPillBox(const lv_area_t& box,
+                   const lv_area_t* clipArea,
+                   lv_color_t bg,
+                   lv_color_t border,
+                   lv_coord_t radius,
+                   lv_color_t textCol,
+                   const char* txt);
   void DrawPadlock(lv_coord_t cx, lv_coord_t topY, const lv_area_t* clipArea, lv_color_t color);
 
   void DrawMainMenu(const lv_area_t* clipArea,

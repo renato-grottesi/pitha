@@ -180,6 +180,7 @@ void Dino::ResetRun() {
   isDucking = false;
   onGround = true;
   jumpHoldTicks = 0;
+  swipeDuckTicks = 0;
   dinoYQ4 = static_cast<int16_t>((kGroundBottom - kStandH) * 16);
   dinoVyQ4 = 0;
   prevDinoY = static_cast<int16_t>(dinoYQ4 >> 4);
@@ -368,19 +369,24 @@ void Dino::StepPhysics() {
   }
 
   // Jump / variable hold height / duck / fast-drop
+  const bool wantDuck = duckHeld || (swipeDuckTicks > 0);
+  if (swipeDuckTicks > 0) {
+    --swipeDuckTicks;
+  }
   if (onGround) {
     if (jumpHeld || jumpJustStarted) {
       onGround = false;
       isDucking = false;
+      swipeDuckTicks = 0;
       jumpHoldTicks = 7; // up to ~280 ms variable jump boost
       dinoVyQ4 = -160;   // crisp initial launch (38.5 px tap -> 77 px hold)
       motorController.RunUiHaptic(10);
     } else {
-      isDucking = duckHeld;
+      isDucking = wantDuck;
     }
   } else {
-    isDucking = duckHeld;
-    if (duckHeld) {
+    isDucking = wantDuck;
+    if (wantDuck) {
       // Chrome-style snappy fast drop for Tree->Bird->Tree combos
       dinoVyQ4 = static_cast<int16_t>(std::max<int>(dinoVyQ4 + 54, 176));
       jumpHoldTicks = 0;
@@ -463,6 +469,27 @@ bool Dino::OnButtonPushed() {
     SaveHighScore();
     SetMode(Mode::Ready);
     return true;
+  }
+  return false;
+}
+
+bool Dino::OnTouchEvent(TouchEvents event) {
+  if (event == TouchEvents::SwipeDown) {
+    if (mode == Mode::Playing) {
+      swipeDuckTicks = 4;
+      if (!onGround) {
+        dinoVyQ4 = static_cast<int16_t>(std::max<int>(dinoVyQ4 + 54, 176));
+        jumpHoldTicks = 0;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+bool Dino::OnTouchEvent(uint16_t /*x*/, uint16_t y) {
+  if (mode == Mode::Playing && swipeDuckTicks > 0) {
+    swipeDuckTicks = (y >= 120) ? 2 : 0;
   }
   return false;
 }
