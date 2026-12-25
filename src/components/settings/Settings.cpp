@@ -33,8 +33,11 @@ void Settings::LoadSettingsFromFile() {
   const int readBytes = fs.FileRead(&settingsFile, reinterpret_cast<uint8_t*>(&bufferSettings), sizeof(settings));
   fs.FileClose(&settingsFile);
   if (bufferSettings.version == settingsVersion && readBytes >= static_cast<int>(offsetof(SettingsData, uiHaptics))) {
-    if (readBytes < static_cast<int>(sizeof(SettingsData))) {
+    if (readBytes <= static_cast<int>(offsetof(SettingsData, uiHaptics))) {
       bufferSettings.uiHaptics = true;
+    }
+    if (readBytes <= static_cast<int>(offsetof(SettingsData, autoAwayEnabled))) {
+      bufferSettings.autoAwayEnabled = true;
     }
     settings = bufferSettings;
   }

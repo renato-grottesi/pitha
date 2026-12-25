@@ -16,7 +16,8 @@ List::List(uint8_t screenID,
            uint8_t numScreens,
            DisplayApp* app,
            Controllers::Settings& settingsController,
-           std::array<Applications, MAXLISTITEMS>& applications)
+           std::array<Applications, MAXLISTITEMS>& applications,
+           const std::array<const char*, MAXLISTITEMS>& subtitles)
   : app {app}, settingsController {settingsController}, pageIndicator(screenID, numScreens) {
 
   BentoUi::SetScreenBg();
@@ -51,15 +52,22 @@ List::List(uint8_t screenID,
       itemApps[i]->user_data = this;
       lv_obj_set_style_local_clip_corner(itemApps[i], LV_BTN_PART_MAIN, LV_STATE_DEFAULT, true);
 
-      lv_obj_t* icon = BentoUi::MakeLabel(itemApps[i], applications[i].icon, BentoUi::kAmber);
-      lv_label_set_long_mode(icon, LV_LABEL_LONG_CROP);
-      lv_label_set_align(icon, LV_LABEL_ALIGN_CENTER);
-      lv_obj_set_width(icon, btnHeight);
-      lv_obj_align(icon, nullptr, LV_ALIGN_IN_LEFT_MID, 0, 0);
+      lv_obj_t* iconBox = BentoUi::MakeCard(itemApps[i], 8, 9, 38, btnHeight - 18, 9, BentoUi::kBarBg, BentoUi::kBarBorder, 1);
+      lv_obj_t* icon = BentoUi::MakeLabel(iconBox, applications[i].icon, BentoUi::kAmber, &jetbrains_mono_bold_20, true);
+      lv_obj_align(icon, iconBox, LV_ALIGN_CENTER, 0, 0);
 
-      lv_obj_t* text = lv_label_create(itemApps[i], nullptr);
-      lv_label_set_text_fmt(text, "%s", applications[i].name);
-      lv_obj_align(text, icon, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+      const bool hasSub = (subtitles[i] != nullptr && subtitles[i][0] != '\0');
+      lv_obj_t* text = BentoUi::MakeLabel(itemApps[i], applications[i].name, LV_COLOR_WHITE, &jetbrains_mono_bold_20, false);
+      if (hasSub) {
+        lv_obj_set_pos(text, 54, 7);
+        lv_obj_t* sub = BentoUi::MakeLabel(itemApps[i], subtitles[i], BentoUi::kMuted, &jetbrains_mono_14, false);
+        lv_obj_set_pos(sub, 54, 32);
+      } else {
+        lv_obj_align(text, iconBox, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
+      }
+
+      lv_obj_t* chev = BentoUi::MakeLabel(itemApps[i], ">", BentoUi::kDotOff, &jetbrains_mono_14, true);
+      lv_obj_align(chev, itemApps[i], LV_ALIGN_IN_RIGHT_MID, -10, 0);
     }
   }
 }

@@ -43,7 +43,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     ANS_NEW_ALERT_UUID,
+    AWAY_GRACE_SECONDS_DEFAULT,
     BATTERY_LEVEL_UUID,
+    CMD_AUTO_AWAY,
     CMD_LIGHT,
     CMD_REFRESH,
     CMD_SWITCH,
@@ -51,6 +53,7 @@ from .const import (
     CMD_TV_REMOTE,
     CTS_CURRENT_TIME_UUID,
     DOMAIN,
+    EVENT_PINETIME_AUTO_AWAY,
     EVENT_PINETIME_COMMAND,
     EVENT_PINETIME_MEDITATION,
     EVENT_PINETIME_SLEEP,
@@ -268,6 +271,12 @@ class PineTimeCoordinator:
         self._last_night_id: int = 0
         self._last_metrics_sync_monotonic: float = 0.0
 
+        # Auto Away presence state (persisted in _metrics_store)
+        self.auto_away_enabled: bool = True
+        self._away_triggered: bool = False
+        self._away_saved_lights: list[dict[str, Any]] = []
+        self._away_grace_cancel: CALLBACK_TYPE | None = None
+
         # Strict packet ID deduplication so each watch packet ID is processed at most once
         self._processed_seqs: deque[int] = deque(maxlen=256)
         self._pending_light_cmds: dict[int, tuple[int, int]] = {}
@@ -364,6 +373,7 @@ class PineTimeCoordinator:
         if self._client and not self._client.is_connected:
             self._client = None
             self.connected = False
+            self._schedule_away_grace()
             self._notify_listeners()
         if not self.connected and time.monotonic() >= self._next_connect_allowed_at:
             if bluetooth.async_address_present(
@@ -392,6 +402,9 @@ class PineTimeCoordinator:
         if self._reconnect_later_cancel:
             self._reconnect_later_cancel()
             self._reconnect_later_cancel = None
+        if self._away_grace_cancel:
+            self._away_grace_cancel()
+            self._away_grace_cancel = None
         if self._unsub_bluetooth:
             self._unsub_bluetooth()
             self._unsub_bluetooth = None
@@ -617,6 +630,11 @@ class PineTimeCoordinator:
                 except Exception:  # noqa: BLE001
                     pass
 
+                # 2.5 Cancel any pending Auto Away grace timer & restore state if returning from Away
+                self._cancel_away_grace()
+                if self._away_triggered:
+                    await self._async_restore_from_away()
+
                 # 3. Push current Home Assistant states, names & temperatures to the watch
                 await self.async_sync_all_to_watch(force=True)
                 self._notify_listeners()
@@ -689,6 +707,7 @@ class PineTimeCoordinator:
 
         if was_connected:
             _LOGGER.info("PineTime %s disconnected", self.address)
+            self._schedule_away_grace()
             # Schedule a gentle reconnect check so watch-initiated BT Restart recovers cleanly
             if not self._Stopping:
                 self._schedule_reconnect_after(3.0)
@@ -936,6 +955,9 @@ class PineTimeCoordinator:
         elif cmd_type == CMD_REFRESH:
             if time.monotonic() >= self._ignore_state_changes_until:
                 await self.async_sync_all_to_watch(force=False, screen_id=arg1)
+
+        elif cmd_type == CMD_AUTO_AWAY:
+            await self.async_set_auto_away(arg1 != 0)
 
         elif cmd_type == CMD_TV_REMOTE and arg1 == TV_MOVIE_SCENE_CODE:
             self.hass.bus.async_fire(
@@ -1450,8 +1472,220 @@ class PineTimeCoordinator:
         if screen_id in (None, 0, 5):
             await self.async_sync_solar_to_watch(force=force)
 
+        if screen_id in (None, 0):
+            await self.async_write_watch_state(
+                f"A:{1 if self.auto_away_enabled else 0}:{self._get_away_status_code()}",
+                slot_key="A",
+                force=force,
+            )
+
+    def _get_away_status_code(self) -> int:
+        if self._away_triggered:
+            return 2
+        return 0 if self.auto_away_enabled else 1
+
+    def _cancel_away_grace(self) -> None:
+        if self._away_grace_cancel is not None:
+            self._away_grace_cancel()
+            self._away_grace_cancel = None
+
+    def _schedule_away_grace(self) -> None:
+        if self._Stopping or not self.auto_away_enabled or self._away_triggered:
+            return
+        self._cancel_away_grace()
+        grace_s = max(
+            10,
+            min(
+                600,
+                int(self.entry.options.get("away_grace_seconds", AWAY_GRACE_SECONDS_DEFAULT)),
+            ),
+        )
+        _LOGGER.debug(
+            "PineTime %s absent; scheduling Auto Away in %ds", self.address, grace_s
+        )
+
+        @callback
+        def _fire_away(_now: datetime) -> None:
+            self._away_grace_cancel = None
+            if (
+                not self._Stopping
+                and not self.connected
+                and self.auto_away_enabled
+                and not self._away_triggered
+            ):
+                self.hass.async_create_task(self._async_trigger_away())
+
+        self._away_grace_cancel = async_call_later(self.hass, grace_s, _fire_away)
+
+    def _resolve_away_leaf_lights(self) -> list[str]:
+        """Resolve configured away_lights (or linked light_0..5) to deduplicated leaf light entities."""
+        opts = self.entry.options
+        configured = opts.get("away_lights")
+        roots: list[str] = []
+        if isinstance(configured, (list, tuple)) and configured:
+            roots = [str(e) for e in configured if e]
+        else:
+            for i in range(6):
+                if ent := opts.get(f"light_{i}"):
+                    roots.append(str(ent))
+
+        leaves: list[str] = []
+        seen: set[str] = set()
+        queue: list[str] = list(roots)
+        while queue:
+            ent_id = queue.pop(0)
+            if ent_id in seen or not ent_id.startswith("light.") or "pinetime" in ent_id:
+                continue
+            seen.add(ent_id)
+            st = self.hass.states.get(ent_id)
+            members = st.attributes.get("entity_id") if st is not None else None
+            if isinstance(members, (list, tuple)) and members:
+                for m_id in members:
+                    if isinstance(m_id, str) and m_id.startswith("light."):
+                        queue.append(m_id)
+            else:
+                leaves.append(ent_id)
+        return leaves
+
+    async def _async_trigger_away(self) -> None:
+        """Snapshot ON lights, turn them off, and arm the Auto Away alarm switch."""
+        if self._Stopping or self.connected or not self.auto_away_enabled or self._away_triggered:
+            return
+
+        leaves = self._resolve_away_leaf_lights()
+        snapshot: list[dict[str, Any]] = []
+        for ent_id in leaves:
+            st = self.hass.states.get(ent_id)
+            if st is None or st.state != STATE_ON:
+                continue
+            item: dict[str, Any] = {"entity_id": ent_id}
+            if (br := st.attributes.get("brightness")) is not None:
+                item["brightness"] = int(br)
+            color_mode = st.attributes.get("color_mode")
+            if color_mode == "color_temp" and (k := st.attributes.get("color_temp_kelvin")):
+                item["color_temp_kelvin"] = int(k)
+            elif color_mode == "hs" and (hs := st.attributes.get("hs_color")):
+                item["hs_color"] = [float(hs[0]), float(hs[1])]
+            elif color_mode in ("rgb", "rgbw", "rgbww") and (rgb := st.attributes.get("rgb_color")):
+                item["rgb_color"] = [int(rgb[0]), int(rgb[1]), int(rgb[2])]
+            elif color_mode == "xy" and (xy := st.attributes.get("xy_color")):
+                item["xy_color"] = [float(xy[0]), float(xy[1])]
+            elif k := st.attributes.get("color_temp_kelvin"):
+                item["color_temp_kelvin"] = int(k)
+            snapshot.append(item)
+
+        self._away_saved_lights = snapshot
+        self._away_triggered = True
+        await self._save_metrics_cursors()
+        self._notify_listeners()
+
+        if leaves:
+            try:
+                await self.hass.services.async_call(
+                    "light", "turn_off", {ATTR_ENTITY_ID: leaves}
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Auto Away failed turning off lights %s: %s", leaves, err)
+
+        alarm_ent = self.entry.options.get("away_alarm_entity")
+        if alarm_ent and "." in alarm_ent:
+            domain = alarm_ent.split(".", 1)[0]
+            try:
+                if domain == "alarm_control_panel":
+                    await self.hass.services.async_call(
+                        domain, "alarm_arm_away", {ATTR_ENTITY_ID: alarm_ent}
+                    )
+                elif domain == "automation":
+                    await self.hass.services.async_call(
+                        domain, "trigger", {ATTR_ENTITY_ID: alarm_ent}
+                    )
+                else:
+                    await self.hass.services.async_call(
+                        "homeassistant", "turn_on", {ATTR_ENTITY_ID: alarm_ent}
+                    )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Auto Away failed arming %s: %s", alarm_ent, err)
+
+        _LOGGER.info(
+            "PineTime Auto Away triggered: saved %d ON lights, alarm=%s",
+            len(snapshot),
+            alarm_ent or "(unset)",
+        )
+        self.hass.bus.async_fire(
+            EVENT_PINETIME_AUTO_AWAY,
+            {"address": self.address, "action": "away", "saved_lights": len(snapshot)},
+        )
+
+    async def _async_restore_from_away(self) -> None:
+        """Disarm the Auto Away alarm switch and restore lights that were ON when leaving."""
+        alarm_ent = self.entry.options.get("away_alarm_entity")
+        if alarm_ent and "." in alarm_ent:
+            domain = alarm_ent.split(".", 1)[0]
+            try:
+                if domain == "alarm_control_panel":
+                    await self.hass.services.async_call(
+                        domain, "alarm_disarm", {ATTR_ENTITY_ID: alarm_ent}
+                    )
+                elif domain != "automation":
+                    await self.hass.services.async_call(
+                        "homeassistant", "turn_off", {ATTR_ENTITY_ID: alarm_ent}
+                    )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Auto Away failed disarming %s: %s", alarm_ent, err)
+
+        saved = list(self._away_saved_lights)
+        self._away_saved_lights = []
+        self._away_triggered = False
+        await self._save_metrics_cursors()
+        self._notify_listeners()
+
+        for item in saved:
+            ent_id = item.get("entity_id")
+            if not ent_id:
+                continue
+            svc_data: dict[str, Any] = {ATTR_ENTITY_ID: ent_id}
+            for key in ("brightness", "color_temp_kelvin", "hs_color", "rgb_color", "xy_color"):
+                if key in item:
+                    svc_data[key] = tuple(item[key]) if isinstance(item[key], list) else item[key]
+            try:
+                await self.hass.services.async_call("light", "turn_on", svc_data)
+            except Exception:  # noqa: BLE001
+                try:
+                    await self.hass.services.async_call(
+                        "light", "turn_on", {ATTR_ENTITY_ID: ent_id}
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Auto Away failed restoring %s: %s", ent_id, err)
+
+        _LOGGER.info(
+            "PineTime Auto Away restored: %d lights restored, alarm=%s disarmed",
+            len(saved),
+            alarm_ent or "(unset)",
+        )
+        self.hass.bus.async_fire(
+            EVENT_PINETIME_AUTO_AWAY,
+            {"address": self.address, "action": "home", "restored_lights": len(saved)},
+        )
+
+    async def async_set_auto_away(self, enabled: bool) -> None:
+        """Enable or disable Auto Away (never toggles automatically)."""
+        self.auto_away_enabled = bool(enabled)
+        if not self.auto_away_enabled:
+            self._cancel_away_grace()
+        await self._save_metrics_cursors()
+        self._notify_listeners()
+        self.hass.bus.async_fire(
+            EVENT_PINETIME_AUTO_AWAY,
+            {"address": self.address, "action": "toggle", "enabled": self.auto_away_enabled},
+        )
+        await self.async_write_watch_state(
+            f"A:{1 if self.auto_away_enabled else 0}:{self._get_away_status_code()}",
+            slot_key="A",
+            force=True,
+        )
+
     async def _load_metrics_cursors(self) -> None:
-        """Load persisted Google Sheets deduplication cursors."""
+        """Load persisted Google Sheets deduplication cursors and Auto Away state."""
         try:
             stored = await self._metrics_store.async_load()
         except Exception as err:  # noqa: BLE001
@@ -1461,15 +1695,23 @@ class PineTimeCoordinator:
             self._last_step_day = int(stored.get("last_step_day", 0) or 0)
             self._last_breathe_id = int(stored.get("last_breathe_id", 0) or 0)
             self._last_night_id = int(stored.get("last_night_id", 0) or 0)
+            if "auto_away_enabled" in stored:
+                self.auto_away_enabled = bool(stored.get("auto_away_enabled", True))
+            self._away_triggered = bool(stored.get("away_triggered", False))
+            raw_lights = stored.get("away_saved_lights")
+            self._away_saved_lights = list(raw_lights) if isinstance(raw_lights, list) else []
 
     async def _save_metrics_cursors(self) -> None:
-        """Persist Google Sheets deduplication cursors."""
+        """Persist Google Sheets deduplication cursors and Auto Away state."""
         try:
             await self._metrics_store.async_save(
                 {
                     "last_step_day": self._last_step_day,
                     "last_breathe_id": self._last_breathe_id,
                     "last_night_id": self._last_night_id,
+                    "auto_away_enabled": self.auto_away_enabled,
+                    "away_triggered": self._away_triggered,
+                    "away_saved_lights": self._away_saved_lights,
                 }
             )
         except Exception as err:  # noqa: BLE001

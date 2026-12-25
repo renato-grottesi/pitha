@@ -1,32 +1,34 @@
 #pragma once
 
-#include <array>
-#include <cstdint>
-#include <lvgl/lvgl.h>
-
+#include <memory>
+#include "components/brightness/BrightnessController.h"
+#include "components/motor/MotorController.h"
 #include "components/settings/Settings.h"
 #include "displayapp/screens/Screen.h"
+#include "displayapp/screens/ScreenList.h"
 
-namespace Pinetime {
+namespace Pinetime::Applications {
+  class DisplayApp;
+}
 
-  namespace Applications {
-    namespace Screens {
+namespace Pinetime::Applications::Screens {
+  class SettingDisplay : public Screen {
+  public:
+    SettingDisplay(DisplayApp* app,
+                   Controllers::Settings& settingsController,
+                   Controllers::BrightnessController& brightnessController,
+                   Controllers::MotorController& motorController);
+    ~SettingDisplay() override;
 
-      class SettingDisplay : public Screen {
-      public:
-        SettingDisplay(Pinetime::Controllers::Settings& settingsController);
-        ~SettingDisplay() override;
+    bool OnTouchEvent(TouchEvents event) override;
 
-        void UpdateSelected(lv_obj_t* object, lv_event_t event);
-        void ToggleAlwaysOn();
+  private:
+    std::unique_ptr<Screen> CreateScreen(unsigned int screenNum);
 
-      private:
-        static constexpr std::array<uint16_t, 6> options = {5000, 7000, 10000, 15000, 20000, 30000};
-
-        Controllers::Settings& settingsController;
-        lv_obj_t* cbOption[options.size()];
-        lv_obj_t* alwaysOnCheckbox;
-      };
-    }
-  }
+    DisplayApp* app;
+    Controllers::Settings& settingsController;
+    Controllers::BrightnessController& brightnessController;
+    Controllers::MotorController& motorController;
+    ScreenList<2> screens;
+  };
 }

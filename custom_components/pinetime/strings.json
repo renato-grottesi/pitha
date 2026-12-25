@@ -65,7 +65,10 @@
           "remote_entity": "Android TV Remote Entity (optional)",
           "movie_scene_entity": "TV Movie Ambient Scene (hold Vol Up, optional)",
           "forward_phone_notifications": "Mirror phone notifications (notify.mobile_app_* / notify.notify) to watch",
-          "forward_persistent_notifications": "Mirror HA persistent notifications to watch"
+          "forward_persistent_notifications": "Mirror HA persistent notifications to watch",
+          "away_alarm_entity": "Auto Away Alarm Switch (turns ON when watch absent, OFF on return)",
+          "away_lights": "Auto Away Lights (empty = all linked Lights 1-6)",
+          "away_grace_seconds": "Auto Away Grace Period (seconds after disconnect, default 60)"
         }
       }
     }

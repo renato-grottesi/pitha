@@ -392,7 +392,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/HomeAssistantThermostat.cpp
         displayapp/screens/HomeAssistantTemperatures.cpp
         displayapp/screens/HomeAssistantTvRemote.cpp
-        displayapp/screens/HomeAssistantBtRestart.cpp
+        #displayapp/screens/HomeAssistantBtRestart.cpp
         displayapp/screens/FirmwareValidation.cpp
         displayapp/screens/ApplicationList.cpp
         displayapp/screens/Notifications.cpp
@@ -424,20 +424,25 @@ list(APPEND SOURCE_FILES
         ## Settings
         displayapp/screens/settings/QuickSettings.cpp
         displayapp/screens/settings/Settings.cpp
+        displayapp/screens/settings/SettingAutoAway.cpp
         displayapp/screens/settings/SettingWatchFace.cpp
-        displayapp/screens/settings/SettingTimeFormat.cpp
-        displayapp/screens/settings/SettingWeatherFormat.cpp
-        displayapp/screens/settings/SettingWakeUp.cpp
+        displayapp/screens/settings/SettingUnitsTime.cpp
+        #displayapp/screens/settings/SettingTimeFormat.cpp
+        #displayapp/screens/settings/SettingWeatherFormat.cpp
+        #displayapp/screens/settings/SettingWakeUp.cpp
         displayapp/screens/settings/SettingDisplay.cpp
-        displayapp/screens/settings/SettingHeartRate.cpp
-        displayapp/screens/settings/SettingSteps.cpp
+        displayapp/screens/settings/SettingAlerts.cpp
+        displayapp/screens/settings/SettingHealth.cpp
+        #displayapp/screens/settings/SettingHeartRate.cpp
+        #displayapp/screens/settings/SettingSteps.cpp
         displayapp/screens/settings/SettingSetDateTime.cpp
         displayapp/screens/settings/SettingSetDate.cpp
         displayapp/screens/settings/SettingSetTime.cpp
-        displayapp/screens/settings/SettingChimes.cpp
-        displayapp/screens/settings/SettingHaptics.cpp
+        #displayapp/screens/settings/SettingChimes.cpp
+        #displayapp/screens/settings/SettingHaptics.cpp
         displayapp/screens/settings/SettingShakeThreshold.cpp
         displayapp/screens/settings/SettingBluetooth.cpp
+        displayapp/screens/settings/SettingSystem.cpp
         displayapp/screens/settings/SettingOTA.cpp
 
         ## Watch faces

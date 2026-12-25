@@ -74,4 +74,9 @@ namespace Pinetime::Applications::Screens::BentoUi {
                               lv_event_cb_t cb);
 
   lv_obj_t* MakeDot(lv_obj_t* parent, lv_coord_t x, lv_coord_t y, lv_coord_t size, bool active, lv_color_t activeCol = kCyan);
+
+  void SetPillState(lv_obj_t* btn, lv_obj_t* lbl, bool active, lv_color_t accent, lv_color_t accentBg, lv_coord_t radius = 10);
+  lv_obj_t* MakeToggle(lv_obj_t* parent, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h, lv_obj_t** knobOut);
+  void SetToggleState(lv_obj_t* track, lv_obj_t* knob, bool on, lv_color_t onColor = kGreen);
+  void MakeHeader(const char* title, lv_color_t color, const char* tag = nullptr);
 }

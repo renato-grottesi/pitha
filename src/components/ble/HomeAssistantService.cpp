@@ -1,6 +1,7 @@
 #include "components/ble/HomeAssistantService.h"
 #include "components/ble/NimbleController.h"
 #include "components/ble/SimpleWeatherService.h"
+#include "components/settings/Settings.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -70,6 +71,15 @@ HomeAssistantService::HomeAssistantService(NimbleController& nimble) : nimble {n
   serviceDefinition[1] = {0};
 }
 
+void HomeAssistantService::SetSettings(Settings* settingsController) {
+  settings = settingsController;
+  if (settings != nullptr) {
+    autoAwayEnabled = settings->GetAutoAwayEnabled();
+    autoAwayStatus = autoAwayEnabled ? AutoAwayStatus::ArmedHome : AutoAwayStatus::Paused;
+    ++autoAwayVersion;
+  }
+}
+
 void HomeAssistantService::Init() {
   uint8_t res = ble_gatts_count_cfg(serviceDefinition);
   ASSERT(res == 0);
@@ -128,9 +138,48 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
   //    - Thermostat: "T:19:20.5" (target=19C, current=20.5C)
   //    - Switch:     "S:0:1" or "S:0:1:Heater" (up to 8-char name)
   //    - Light:      "L:0:80:40" or "L:0:80:40:Kitchen" (up to 8-char name)
-  if (len >= 4 && data[1] == ':') {
+  //    - Auto Away:  "A:1:0" (enabled 0/1, status 0=ArmedHome/1=Paused/2=AwayActive)
+  if (len >= 3 && data[1] == ':') {
     const char prefix = static_cast<char>(data[0]);
     const char* rest = reinterpret_cast<const char*>(data + 2);
+
+    if (prefix == 'A' || prefix == 'a') {
+      const bool incomingEnabled = (std::atoi(rest) != 0);
+      const char* colon2 = std::strchr(rest, ':');
+      const uint8_t rawStatus = (colon2 != nullptr) ? static_cast<uint8_t>(std::atoi(colon2 + 1)) : (incomingEnabled ? 0U : 1U);
+      const auto incomingStatus =
+        (rawStatus <= 2) ? static_cast<AutoAwayStatus>(rawStatus) : (incomingEnabled ? AutoAwayStatus::ArmedHome : AutoAwayStatus::Paused);
+
+      if (autoAwayPendingSync) {
+        if (incomingEnabled != autoAwayEnabled) {
+          return;
+        }
+        autoAwayPendingSync = false;
+      }
+
+      bool changed = false;
+      if (autoAwayEnabled != incomingEnabled) {
+        autoAwayEnabled = incomingEnabled;
+        if (settings != nullptr) {
+          settings->SetAutoAwayEnabled(autoAwayEnabled);
+          settings->SaveSettings();
+        }
+        changed = true;
+      }
+      if (autoAwayStatus != incomingStatus) {
+        autoAwayStatus = incomingStatus;
+        changed = true;
+      }
+      if (changed) {
+        ++autoAwayVersion;
+        ++stateVersion;
+      }
+      return;
+    }
+
+    if (len < 4) {
+      return;
+    }
 
     if (prefix >= '0' && prefix < static_cast<char>('0' + NumTemps)) {
       const uint8_t slot = static_cast<uint8_t>(prefix - '0');
@@ -269,6 +318,7 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
   //    [0x05, offset, count, totalCount, (day, hour, tempC, icon) * count]
   //    [0x06, curTempX10_lo, curTempX10_hi, icon, sunrise_lo, sunrise_hi, sunset_lo, sunset_hi, location...]
   //    [0x07, latX10_lo, latX10_hi, solarOffsetMin_lo, solarOffsetMin_hi]
+  //    [0x08, enabled, status]
   const uint8_t pktType = data[0];
   if (pktType == 0x01 && len >= 4) {
     bool changed = false;
@@ -370,6 +420,34 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
     solarOffsetMin = std::clamp<int16_t>(rawOff, -720, 720);
     hasSolarSync = true;
     ++solarVersion;
+  } else if (pktType == 0x08 && len >= 2) {
+    const bool incomingEnabled = (data[1] != 0);
+    const uint8_t rawStatus = (len >= 3) ? data[2] : (incomingEnabled ? 0U : 1U);
+    const auto incomingStatus =
+      (rawStatus <= 2) ? static_cast<AutoAwayStatus>(rawStatus) : (incomingEnabled ? AutoAwayStatus::ArmedHome : AutoAwayStatus::Paused);
+    if (autoAwayPendingSync) {
+      if (incomingEnabled != autoAwayEnabled) {
+        return;
+      }
+      autoAwayPendingSync = false;
+    }
+    bool changed = false;
+    if (autoAwayEnabled != incomingEnabled) {
+      autoAwayEnabled = incomingEnabled;
+      if (settings != nullptr) {
+        settings->SetAutoAwayEnabled(autoAwayEnabled);
+        settings->SaveSettings();
+      }
+      changed = true;
+    }
+    if (autoAwayStatus != incomingStatus) {
+      autoAwayStatus = incomingStatus;
+      changed = true;
+    }
+    if (changed) {
+      ++autoAwayVersion;
+      ++stateVersion;
+    }
   }
 }
 
@@ -440,6 +518,28 @@ void HomeAssistantService::SendTvCommand(TvButton button) {
   SendCommand(CommandType::TvRemote, static_cast<uint8_t>(button), 0, 0);
 }
 
+void HomeAssistantService::SetAutoAwayEnabled(bool enabled, bool notifyBle) {
+  const bool changed = (autoAwayEnabled != enabled);
+  autoAwayEnabled = enabled;
+  autoAwayStatus = enabled ? AutoAwayStatus::ArmedHome : AutoAwayStatus::Paused;
+  if (settings != nullptr) {
+    settings->SetAutoAwayEnabled(enabled);
+    settings->SaveSettings();
+  }
+  if (notifyBle) {
+    if (IsBleConnected()) {
+      autoAwayPendingSync = false;
+      SendCommand(CommandType::AutoAway, enabled ? 1 : 0, 0, 0);
+    } else {
+      autoAwayPendingSync = true;
+    }
+  }
+  if (changed || notifyBle) {
+    ++autoAwayVersion;
+    ++stateVersion;
+  }
+}
+
 void HomeAssistantService::RestartBluetooth() {
   nimble.RestartBluetooth();
 }
@@ -451,6 +551,9 @@ bool HomeAssistantService::IsBleConnected() const {
 void HomeAssistantService::OnSubscribe(uint16_t attrHandle, bool subscribed) {
   if (attrHandle != cmdCharHandle || !subscribed) {
     return;
+  }
+  if (autoAwayPendingSync) {
+    SendCommand(CommandType::AutoAway, autoAwayEnabled ? 1 : 0, 0, 0);
   }
   // Request a state sync from Home Assistant without replaying stale commands
   SendCommand(CommandType::RefreshRequest, lastScreenId, 0, 0);

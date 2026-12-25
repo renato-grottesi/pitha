@@ -52,22 +52,19 @@ namespace Pinetime {
       HaThermostat,
       HaTemperatures,
       HaTvRemote,
-      HaBtRestart,
       PassKey,
       QuickSettings,
       Settings,
+      SettingAutoAway,
       SettingWatchFace,
-      SettingTimeFormat,
-      SettingWeatherFormat,
-      SettingHeartRate,
+      SettingUnitsTime,
       SettingDisplay,
-      SettingWakeUp,
-      SettingSteps,
       SettingSetDateTime,
-      SettingChimes,
-      SettingHaptics,
+      SettingAlerts,
+      SettingHealth,
       SettingShakeThreshold,
       SettingBluetooth,
+      SettingSystem,
       SettingOTA,
       AtAGlance,
       Error
@@ -107,7 +104,7 @@ namespace Pinetime {
 #else
     using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps, Apps::Breathe, Apps::Lucid>;
 #endif
-    using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel, Apps::SolarCompass, Apps::Tabletop, Apps::HaBtRestart>;
+    using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel, Apps::SolarCompass, Apps::Tabletop>;
     using HomeAssistantAppTypes =
       TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::Weather, Apps::HaTvRemote>;
 

@@ -13,6 +13,7 @@ namespace Pinetime {
   namespace Controllers {
     class NimbleController;
     class SimpleWeatherService;
+    class Settings;
 
     class HomeAssistantService {
     public:
@@ -27,6 +28,13 @@ namespace Pinetime {
         Thermostat = 0x03,
         RefreshRequest = 0x04,
         TvRemote = 0x05,
+        AutoAway = 0x06,
+      };
+
+      enum class AutoAwayStatus : uint8_t {
+        ArmedHome = 0,
+        Paused = 1,
+        AwayActive = 2,
       };
 
       enum class TvButton : uint8_t {
@@ -68,6 +76,7 @@ namespace Pinetime {
       void SetWeatherService(SimpleWeatherService* weatherService) {
         this->weatherService = weatherService;
       }
+      void SetSettings(Settings* settings);
       int OnAccess(struct ble_gatt_access_ctxt* ctxt);
       void OnSubscribe(uint16_t attrHandle, bool subscribed);
 
@@ -109,6 +118,20 @@ namespace Pinetime {
       void SendTvCommand(TvButton button);
       void RestartBluetooth();
       bool IsBleConnected() const;
+
+      void SetAutoAwayEnabled(bool enabled, bool notifyBle = true);
+      bool GetAutoAwayEnabled() const {
+        return autoAwayEnabled;
+      }
+      AutoAwayStatus GetAutoAwayStatus() const {
+        return autoAwayStatus;
+      }
+      bool IsAutoAwayPendingSync() const {
+        return autoAwayPendingSync;
+      }
+      uint32_t GetAutoAwayVersion() const {
+        return autoAwayVersion;
+      }
 
       uint32_t GetStateVersion() const {
         return stateVersion;
@@ -152,6 +175,7 @@ namespace Pinetime {
 
       NimbleController& nimble;
       SimpleWeatherService* weatherService = nullptr;
+      Settings* settings = nullptr;
 
       struct ble_gatt_chr_def characteristicDefinition[3];
       struct ble_gatt_svc_def serviceDefinition[2];
@@ -202,6 +226,10 @@ namespace Pinetime {
       int16_t solarOffsetMin = 0;
       bool hasSolarSync = false;
       uint32_t solarVersion = 0;
+      bool autoAwayEnabled = true;
+      bool autoAwayPendingSync = false;
+      AutoAwayStatus autoAwayStatus = AutoAwayStatus::ArmedHome;
+      uint32_t autoAwayVersion = 1;
     };
   }
 }

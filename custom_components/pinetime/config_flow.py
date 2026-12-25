@@ -14,7 +14,13 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
-from .const import DOMAIN, LIGHT_NAMES, SWITCH_NAMES, TEMP_DEFAULT_NAMES
+from .const import (
+    AWAY_GRACE_SECONDS_DEFAULT,
+    DOMAIN,
+    LIGHT_NAMES,
+    SWITCH_NAMES,
+    TEMP_DEFAULT_NAMES,
+)
 
 
 class PineTimeConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -111,10 +117,12 @@ class PineTimeOptionsFlow(OptionsFlow):
         if user_input is not None:
             cleaned: dict[str, Any] = {}
             for k, v in user_input.items():
-                if v in ("", None):
+                if v in ("", None, []):
                     continue
                 if k == "weather_location_name" and isinstance(v, str):
                     cleaned[k] = v.strip()[:12]
+                elif k == "away_grace_seconds":
+                    cleaned[k] = max(10, min(600, int(v)))
                 elif k.endswith("_name") and isinstance(v, str):
                     cleaned[k] = v.strip()[:8]
                 else:
@@ -209,6 +217,36 @@ class PineTimeOptionsFlow(OptionsFlow):
                 default=bool(opts.get("forward_persistent_notifications", True)),
             )
         ] = bool
+
+        # Auto Away (alarm + lights off when watch leaves range)
+        schema_dict[_opt_entity("away_alarm_entity")] = selector.EntitySelector(
+            selector.EntitySelectorConfig(
+                domain=["switch", "input_boolean", "alarm_control_panel", "script", "automation"],
+                multiple=False,
+            )
+        )
+        away_lights_val = opts.get("away_lights")
+        away_lights_key = (
+            vol.Optional("away_lights", description={"suggested_value": away_lights_val})
+            if away_lights_val
+            else vol.Optional("away_lights")
+        )
+        schema_dict[away_lights_key] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["light"], multiple=True)
+        )
+        schema_dict[
+            vol.Optional(
+                "away_grace_seconds",
+                default=int(opts.get("away_grace_seconds", AWAY_GRACE_SECONDS_DEFAULT)),
+            )
+        ] = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=10,
+                max=600,
+                step=5,
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        )
 
         return self.async_show_form(
             step_id="init",

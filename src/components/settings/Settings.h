@@ -362,6 +362,17 @@ namespace Pinetime {
         return settings.uiHaptics;
       }
 
+      void SetAutoAwayEnabled(bool enabled) {
+        if (enabled != settings.autoAwayEnabled) {
+          settingsChanged = true;
+        }
+        settings.autoAwayEnabled = enabled;
+      }
+
+      bool GetAutoAwayEnabled() const {
+        return settings.autoAwayEnabled;
+      }
+
     private:
       Pinetime::Controllers::FS& fs;
 
@@ -395,6 +406,7 @@ namespace Pinetime {
         bool dfuAndFsEnabledOnBoot = false;
         uint16_t heartRateBackgroundPeriod = std::numeric_limits<uint16_t>::max(); // Disabled by default
         bool uiHaptics = true;
+        bool autoAwayEnabled = true;
       };
 
       SettingsData settings;

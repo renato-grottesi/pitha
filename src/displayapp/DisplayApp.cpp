@@ -44,18 +44,16 @@
 
 #include "displayapp/screens/settings/QuickSettings.h"
 #include "displayapp/screens/settings/Settings.h"
+#include "displayapp/screens/settings/SettingAutoAway.h"
 #include "displayapp/screens/settings/SettingWatchFace.h"
-#include "displayapp/screens/settings/SettingTimeFormat.h"
-#include "displayapp/screens/settings/SettingWeatherFormat.h"
-#include "displayapp/screens/settings/SettingWakeUp.h"
+#include "displayapp/screens/settings/SettingUnitsTime.h"
 #include "displayapp/screens/settings/SettingDisplay.h"
-#include "displayapp/screens/settings/SettingSteps.h"
 #include "displayapp/screens/settings/SettingSetDateTime.h"
-#include "displayapp/screens/settings/SettingChimes.h"
-#include "displayapp/screens/settings/SettingHaptics.h"
-#include "displayapp/screens/settings/SettingHeartRate.h"
+#include "displayapp/screens/settings/SettingAlerts.h"
+#include "displayapp/screens/settings/SettingHealth.h"
 #include "displayapp/screens/settings/SettingShakeThreshold.h"
 #include "displayapp/screens/settings/SettingBluetooth.h"
+#include "displayapp/screens/settings/SettingSystem.h"
 #include "displayapp/screens/settings/SettingOTA.h"
 #include "displayapp/screens/AtAGlance.h"
 
@@ -896,7 +894,11 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
                                                                alarmController);
       break;
     case Apps::Settings:
-      currentScreen = std::make_unique<Screens::Settings>(this, settingsController);
+      currentScreen = std::make_unique<Screens::Settings>(
+        this, settingsController, *controllers.haService, brightnessController, batteryController, validator);
+      break;
+    case Apps::SettingAutoAway:
+      currentScreen = std::make_unique<Screens::SettingAutoAway>(*controllers.haService, motorController);
       break;
     case Apps::SettingWatchFace: {
       std::array<Screens::SettingWatchFace::Item, UserWatchFaceTypes::Count> items;
@@ -907,32 +909,20 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
       });
       currentScreen = std::make_unique<Screens::SettingWatchFace>(this, std::move(items), settingsController, filesystem);
     } break;
-    case Apps::SettingTimeFormat:
-      currentScreen = std::make_unique<Screens::SettingTimeFormat>(settingsController);
-      break;
-    case Apps::SettingWeatherFormat:
-      currentScreen = std::make_unique<Screens::SettingWeatherFormat>(settingsController);
-      break;
-    case Apps::SettingWakeUp:
-      currentScreen = std::make_unique<Screens::SettingWakeUp>(settingsController);
-      break;
-    case Apps::SettingHeartRate:
-      currentScreen = std::make_unique<Screens::SettingHeartRate>(settingsController);
+    case Apps::SettingUnitsTime:
+      currentScreen = std::make_unique<Screens::SettingUnitsTime>(this, settingsController, motorController);
       break;
     case Apps::SettingDisplay:
-      currentScreen = std::make_unique<Screens::SettingDisplay>(settingsController);
-      break;
-    case Apps::SettingSteps:
-      currentScreen = std::make_unique<Screens::SettingSteps>(settingsController);
+      currentScreen = std::make_unique<Screens::SettingDisplay>(this, settingsController, brightnessController, motorController);
       break;
     case Apps::SettingSetDateTime:
       currentScreen = std::make_unique<Screens::SettingSetDateTime>(this, dateTimeController, settingsController);
       break;
-    case Apps::SettingChimes:
-      currentScreen = std::make_unique<Screens::SettingChimes>(settingsController);
+    case Apps::SettingAlerts:
+      currentScreen = std::make_unique<Screens::SettingAlerts>(settingsController, motorController);
       break;
-    case Apps::SettingHaptics:
-      currentScreen = std::make_unique<Screens::SettingHaptics>(settingsController, motorController);
+    case Apps::SettingHealth:
+      currentScreen = std::make_unique<Screens::SettingHealth>(settingsController, motorController);
       break;
     case Apps::AtAGlance:
       currentScreen = std::make_unique<Screens::AtAGlance>(this,
@@ -951,7 +941,10 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
       currentScreen = std::make_unique<Screens::SettingShakeThreshold>(settingsController, motionController, *systemTask);
       break;
     case Apps::SettingBluetooth:
-      currentScreen = std::make_unique<Screens::SettingBluetooth>(this, settingsController);
+      currentScreen = std::make_unique<Screens::SettingBluetooth>(this, settingsController, *controllers.haService, motorController);
+      break;
+    case Apps::SettingSystem:
+      currentScreen = std::make_unique<Screens::SettingSystem>(this, settingsController, batteryController, validator, motorController);
       break;
     case Apps::SettingOTA:
       currentScreen = std::make_unique<Screens::SettingOTA>(this, settingsController);
@@ -1091,6 +1084,9 @@ void DisplayApp::Register(Pinetime::Controllers::NavigationService* NavigationSe
 
 void DisplayApp::Register(Pinetime::Controllers::HomeAssistantService* haService) {
   this->controllers.haService = haService;
+  if (this->controllers.haService != nullptr) {
+    this->controllers.haService->SetSettings(&settingsController);
+  }
 }
 
 void DisplayApp::ApplyBrightness() {
