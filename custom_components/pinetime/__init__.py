@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import logging
 import struct
 import time
@@ -45,6 +45,8 @@ from .const import (
     ANS_NEW_ALERT_UUID,
     AWAY_GRACE_SECONDS_DEFAULT,
     BATTERY_LEVEL_UUID,
+    CALENDAR_DAT_PATH,
+    CALENDAR_SYNC_INTERVAL_SECONDS,
     CMD_AUTO_AWAY,
     CMD_LIGHT,
     CMD_REFRESH,
@@ -78,7 +80,9 @@ from .metrics import (
     epoch_day_to_iso,
     format_ans_alert,
     is_silent_mobile_command,
+    pack_calendar_dat,
     parse_breathe_dat,
+    parse_calendar_header_dat,
     parse_lucid_header_dat,
     parse_lucid_hist_dat,
     parse_steps_dat,
@@ -258,6 +262,7 @@ class PineTimeCoordinator:
         self._cmd_lock = asyncio.Lock()
         self._fs_lock = asyncio.Lock()
         self._metrics_sync_lock = asyncio.Lock()
+        self._calendar_sync_lock = asyncio.Lock()
         self._fs_rx_queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._connect_task: asyncio.Task[None] | None = None
         self._Stopping = False
@@ -270,6 +275,8 @@ class PineTimeCoordinator:
         self._last_breathe_id: int = 0
         self._last_night_id: int = 0
         self._last_metrics_sync_monotonic: float = 0.0
+        self._last_calendar_crc: int | None = None
+        self._last_calendar_sync_monotonic: float = 0.0
 
         # Auto Away presence state (persisted in _metrics_store)
         self.auto_away_enabled: bool = True
@@ -392,6 +399,13 @@ class PineTimeCoordinator:
                 >= METRICS_SYNC_INTERVAL_SECONDS
             ):
                 self.hass.async_create_task(self.async_sync_metrics_from_watch())
+            if (
+                now_mono - self._last_calendar_sync_monotonic
+                >= CALENDAR_SYNC_INTERVAL_SECONDS
+            ):
+                self.hass.async_create_task(
+                    self.async_sync_calendar_to_watch(force=False)
+                )
 
     async def async_stop(self) -> None:
         """Disconnect and clean up callbacks."""
@@ -438,7 +452,10 @@ class PineTimeCoordinator:
         self._setup_entity_tracking()
         self._notify_listeners()
         self._last_sent_payloads.clear()
+        self._last_calendar_crc = None
         await self.async_sync_all_to_watch(force=True)
+        if self._client and self._client.is_connected:
+            self.hass.async_create_task(self.async_sync_calendar_to_watch(force=False))
 
     def _setup_entity_tracking(self) -> None:
         """Track state changes of linked Home Assistant entities."""
@@ -639,8 +656,8 @@ class PineTimeCoordinator:
                 await self.async_sync_all_to_watch(force=True)
                 self._notify_listeners()
 
-                # 4. Pull live metrics & LittleFS health history and sync new rows to Google Sheets
-                self.hass.async_create_task(self.async_sync_metrics_from_watch())
+                # 4. Pull live metrics & LittleFS health history, then sync offline calendar
+                self.hass.async_create_task(self._async_post_connect_fs_sync())
 
             except Exception as err:  # noqa: BLE001
                 if isinstance(err, _GattCacheError):
@@ -1751,11 +1768,16 @@ class PineTimeCoordinator:
             return False
 
     def _on_fs_notify(self, _sender: Any, data: bytearray) -> None:
-        """Buffer FSService READ_DATA notifications."""
+        """Buffer FSService notifications."""
         self._fs_rx_queue.put_nowait(bytes(data))
 
-    async def _wait_fs_chunk(self, expected_offset: int, timeout: float) -> bytes | None:
-        """Wait for the FSService READ_DATA response matching expected_offset."""
+    async def _wait_fs_cmd(
+        self,
+        expected_cmd: int,
+        timeout: float,
+        expected_offset: int | None = None,
+    ) -> bytes | None:
+        """Wait for an FSService notification matching expected_cmd (and optional offset)."""
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
@@ -1765,13 +1787,351 @@ class PineTimeCoordinator:
                 pkt = await asyncio.wait_for(self._fs_rx_queue.get(), timeout=remaining)
             except asyncio.TimeoutError:
                 return None
-            if len(pkt) < 16 or pkt[0] != 0x11:
+            if len(pkt) < 2 or pkt[0] != expected_cmd:
                 continue
-            _cmd, _status, _pad, chunkoff, _totallen, _chunklen = struct.unpack_from(
-                "<BBHIII", pkt, 0
+            if expected_offset is not None:
+                if len(pkt) < 8:
+                    continue
+                (_cmd, _status, _pad, pkt_off) = struct.unpack_from("<BBHI", pkt, 0)
+                if pkt_off != expected_offset:
+                    continue
+            return pkt
+
+    async def _wait_fs_chunk(self, expected_offset: int, timeout: float) -> bytes | None:
+        """Wait for the FSService READ_DATA response matching expected_offset."""
+        pkt = await self._wait_fs_cmd(0x11, timeout, expected_offset=expected_offset)
+        return pkt if (pkt is not None and len(pkt) >= 16) else None
+
+    async def async_read_watch_file_header(
+        self, path: str, max_bytes: int = 16, timeout: float = 6.0
+    ) -> tuple[bytes, int] | None:
+        """Read up to max_bytes (<= 128) from offset 0 of a LittleFS file in 1 BLE round-trip.
+
+        Returns (header_bytes, total_file_size), or None if missing/unavailable.
+        """
+        req_len = max(1, min(128, int(max_bytes)))
+        async with self._fs_lock:
+            client = self._client
+            if not client or not client.is_connected:
+                return None
+            if client.services.get_characteristic(FS_TRANSFER_CHAR_UUID) is None:
+                return None
+
+            while not self._fs_rx_queue.empty():
+                try:
+                    self._fs_rx_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+
+            subscribed = False
+            try:
+                await client.start_notify(FS_TRANSFER_CHAR_UUID, self._on_fs_notify)
+                subscribed = True
+
+                path_b = path.encode("utf-8")
+                read_hdr = (
+                    struct.pack("<BBHII", 0x10, 0, len(path_b), 0, req_len) + path_b
+                )
+                async with self._write_lock:
+                    if (
+                        not self._client
+                        or self._client is not client
+                        or not client.is_connected
+                    ):
+                        return None
+                    await client.write_gatt_char(
+                        FS_TRANSFER_CHAR_UUID, read_hdr, response=True
+                    )
+
+                pkt = await self._wait_fs_chunk(0, timeout)
+                if pkt is None:
+                    return None
+                _cmd, status, _pad, _off, totallen, chunklen = struct.unpack_from(
+                    "<BBHIII", pkt, 0
+                )
+                if status != 1:
+                    return None
+                return bytes(pkt[16 : 16 + chunklen])[:req_len], int(totallen)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("FS header read of %s failed: %s", path, err)
+                return None
+            finally:
+                if subscribed and client.is_connected:
+                    try:
+                        await client.stop_notify(FS_TRANSFER_CHAR_UUID)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+    async def _async_fs_write_file(
+        self, path: str, data: bytes, timeout: float = 6.0
+    ) -> bool:
+        """Write a LittleFS file to PineTime via FSService (0xFEBB).
+
+        Deletes any existing file at `path` first so shorter files never leave
+        trailing bytes, then streams WRITE + WRITE_DATA chunks with WRITE_PACING acks.
+        """
+        async with self._fs_lock:
+            client = self._client
+            if not client or not client.is_connected:
+                return False
+            if client.services.get_characteristic(FS_TRANSFER_CHAR_UUID) is None:
+                return False
+
+            while not self._fs_rx_queue.empty():
+                try:
+                    self._fs_rx_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+
+            subscribed = False
+            try:
+                await client.start_notify(FS_TRANSFER_CHAR_UUID, self._on_fs_notify)
+                subscribed = True
+
+                path_b = path.encode("utf-8")
+
+                # 1. Delete existing file first so shorter payloads never leave trailing garbage
+                del_pkt = struct.pack("<BBH", 0x30, 0, len(path_b)) + path_b
+                async with self._write_lock:
+                    if (
+                        not self._client
+                        or self._client is not client
+                        or not client.is_connected
+                    ):
+                        return False
+                    await client.write_gatt_char(
+                        FS_TRANSFER_CHAR_UUID, del_pkt, response=True
+                    )
+                if await self._wait_fs_cmd(0x31, timeout) is None:
+                    _LOGGER.debug("Timed out deleting old %s on PineTime", path)
+                    return False
+
+                # 2. Send WRITE header (0x20) -> expect WRITE_PACING (0x21) with status == 1
+                total_size = len(data)
+                write_hdr = (
+                    struct.pack("<BBHIQI", 0x20, 0, len(path_b), 0, 0, total_size)
+                    + path_b
+                )
+                async with self._write_lock:
+                    if (
+                        not self._client
+                        or self._client is not client
+                        or not client.is_connected
+                    ):
+                        return False
+                    await client.write_gatt_char(
+                        FS_TRANSFER_CHAR_UUID, write_hdr, response=True
+                    )
+                resp = await self._wait_fs_cmd(0x21, timeout, expected_offset=0)
+                if resp is None or len(resp) < 20 or resp[1] != 1:
+                    _LOGGER.warning(
+                        "FS WRITE open failed for %s (resp=%s)",
+                        path,
+                        resp.hex() if resp else None,
+                    )
+                    return False
+
+                # 3. Stream WRITE_DATA chunks (0x22), waiting for WRITE_PACING (0x21) per chunk
+                mtu = getattr(client, "mtu_size", 158) or 158
+                chunk_size = max(16, min(128, int(mtu) - 15))
+                offset = 0
+                while offset < total_size:
+                    chunk = data[offset : offset + chunk_size]
+                    data_pkt = (
+                        struct.pack("<BBHII", 0x22, 0, 0, offset, len(chunk)) + chunk
+                    )
+                    async with self._write_lock:
+                        if (
+                            not self._client
+                            or self._client is not client
+                            or not client.is_connected
+                        ):
+                            return False
+                        await client.write_gatt_char(
+                            FS_TRANSFER_CHAR_UUID, data_pkt, response=True
+                        )
+                    resp = await self._wait_fs_cmd(
+                        0x21, timeout, expected_offset=offset
+                    )
+                    if resp is None or len(resp) < 20 or resp[1] != 1:
+                        _LOGGER.warning(
+                            "FS WRITE_DATA failed for %s at offset %d/%d",
+                            path,
+                            offset,
+                            total_size,
+                        )
+                        return False
+                    offset += len(chunk)
+
+                return True
+            except BleakError as err:
+                _LOGGER.debug("FS write of %s unavailable or denied: %s", path, err)
+                return False
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Unexpected error writing %s to PineTime: %s", path, err)
+                return False
+            finally:
+                if subscribed and client.is_connected:
+                    try:
+                        await client.stop_notify(FS_TRANSFER_CHAR_UUID)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+    async def _async_post_connect_fs_sync(self) -> None:
+        """Sequentially pull LittleFS health metrics, then push offline /calendar.dat."""
+        await self.async_sync_metrics_from_watch()
+        await self.async_sync_calendar_to_watch(force=False)
+
+    def _resolve_calendar_entities(self) -> list[str]:
+        """Return configured calendar_entities, or all active calendar.* states if unset."""
+        configured = self.entry.options.get("calendar_entities")
+        if isinstance(configured, (list, tuple)) and configured:
+            result: list[str] = []
+            for ent in configured:
+                if not isinstance(ent, str) or not ent.startswith("calendar."):
+                    continue
+                st = self.hass.states.get(ent)
+                if st is not None and st.state != STATE_UNAVAILABLE:
+                    result.append(ent)
+            return sorted(set(result))
+
+        active = [
+            st.entity_id
+            for st in self.hass.states.async_all("calendar")
+            if st.state != STATE_UNAVAILABLE
+        ]
+        return sorted(set(active))
+
+    async def async_sync_calendar_to_watch(self, force: bool = False) -> bool:
+        """Fetch next 90 days of HA calendar events and sync /calendar.dat when CRC changes."""
+        if self._Stopping or self._calendar_sync_lock.locked():
+            return False
+        client = self._client
+        if not client or not client.is_connected:
+            return False
+
+        async with self._calendar_sync_lock:
+            if self._Stopping or not self._client or not self._client.is_connected:
+                return False
+            if not self.hass.services.has_service("calendar", "get_events"):
+                self._last_calendar_sync_monotonic = time.monotonic()
+                return True
+
+            cal_entities = self._resolve_calendar_entities()
+            if not cal_entities:
+                self._last_calendar_sync_monotonic = time.monotonic()
+                return True
+
+            now_local = dt_util.now()
+            local_tz = now_local.tzinfo or timezone.utc
+            start_dt = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+            end_dt = now_local + timedelta(days=90)
+
+            resp_map: dict[str, Any] = {}
+            try:
+                resp = await self.hass.services.async_call(
+                    "calendar",
+                    "get_events",
+                    {
+                        "entity_id": cal_entities,
+                        "start_date_time": start_dt.isoformat(),
+                        "end_date_time": end_dt.isoformat(),
+                    },
+                    blocking=True,
+                    return_response=True,
+                )
+                if isinstance(resp, dict):
+                    resp_map = resp
+            except Exception as err:  # noqa: BLE001
+                if len(cal_entities) <= 1:
+                    _LOGGER.warning("Failed fetching calendar events: %s", err)
+                    return False
+                # Per-entity fallback so one offline calendar never blocks others
+                for ent_id in cal_entities:
+                    try:
+                        single = await self.hass.services.async_call(
+                            "calendar",
+                            "get_events",
+                            {
+                                "entity_id": ent_id,
+                                "start_date_time": start_dt.isoformat(),
+                                "end_date_time": end_dt.isoformat(),
+                            },
+                            blocking=True,
+                            return_response=True,
+                        )
+                        if isinstance(single, dict):
+                            resp_map.update(single)
+                    except Exception as sub_err:  # noqa: BLE001
+                        _LOGGER.debug(
+                            "Skipping unavailable calendar %s: %s", ent_id, sub_err
+                        )
+
+            merged_events: list[dict[str, Any]] = []
+            for cal_idx, ent_id in enumerate(cal_entities):
+                cal_block = resp_map.get(ent_id)
+                if not isinstance(cal_block, dict):
+                    continue
+                ev_list = cal_block.get("events")
+                if not isinstance(ev_list, list):
+                    continue
+                for ev in ev_list:
+                    if isinstance(ev, dict):
+                        merged_events.append({**ev, "color_idx": cal_idx & 0x03})
+
+            sync_watch_epoch = int(
+                now_local.replace(tzinfo=timezone.utc).timestamp()
             )
-            if chunkoff == expected_offset:
-                return pkt
+            midnight_watch_epoch = int(
+                start_dt.replace(tzinfo=timezone.utc).timestamp()
+            )
+            cal_bytes, payload_crc32, packed_count = pack_calendar_dat(
+                merged_events,
+                sync_watch_epoch,
+                local_tz=local_tz,
+                min_end_epoch=midnight_watch_epoch,
+            )
+
+            if not force and self._last_calendar_crc == payload_crc32:
+                self._last_calendar_sync_monotonic = time.monotonic()
+                return True
+
+            # On first sync after HA boot, inspect watch's /calendar.dat header before uploading
+            if not force and self._last_calendar_crc is None:
+                hdr_res = await self.async_read_watch_file_header(
+                    CALENDAR_DAT_PATH, max_bytes=16
+                )
+                if hdr_res is not None:
+                    hdr_raw, watch_totallen = hdr_res
+                    hdr_parsed = parse_calendar_header_dat(hdr_raw)
+                    if (
+                        hdr_parsed is not None
+                        and watch_totallen == len(cal_bytes)
+                        and hdr_parsed["count"] == packed_count
+                        and hdr_parsed["payload_crc32"] == payload_crc32
+                    ):
+                        self._last_calendar_crc = payload_crc32
+                        self._last_calendar_sync_monotonic = time.monotonic()
+                        _LOGGER.debug(
+                            "PineTime /calendar.dat already current (crc=0x%08x, %d events)",
+                            payload_crc32,
+                            packed_count,
+                        )
+                        return True
+
+            if await self._async_fs_write_file(CALENDAR_DAT_PATH, cal_bytes):
+                self._last_calendar_crc = payload_crc32
+                self._last_calendar_sync_monotonic = time.monotonic()
+                _LOGGER.info(
+                    "Synced %d calendar events (%d B, crc=0x%08x) to PineTime %s",
+                    packed_count,
+                    len(cal_bytes),
+                    payload_crc32,
+                    self.address,
+                )
+                return True
+
+            return False
 
     async def async_read_watch_file(
         self, path: str, timeout: float = 6.0

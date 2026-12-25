@@ -28,9 +28,8 @@ namespace Pinetime {
     class CookingTimerController;
     class BreatheController;
     class LucidController;
-    class MusicService;
-    class NavigationService;
     class HomeAssistantService;
+    class CalendarController;
   }
 
   namespace System {
@@ -60,9 +59,8 @@ namespace Pinetime {
       Pinetime::System::SystemTask* systemTask;
       Pinetime::Applications::DisplayApp* displayApp;
       Pinetime::Components::LittleVgl& lvgl;
-      Pinetime::Controllers::MusicService* musicService;
-      Pinetime::Controllers::NavigationService* navigationService;
       Pinetime::Controllers::HomeAssistantService* haService;
+      Pinetime::Controllers::CalendarController* calendarController;
     };
   }
 }

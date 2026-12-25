@@ -1410,7 +1410,7 @@ void WatchFaceLava::Refresh() {
 #endif
   UpdateTimeDigits(!isSleeping);
 
-  const bool unread = notificationManager.AreNewNotificationsAvailable();
+  const bool unread = !notificationManager.IsEmpty();
   if (unread != hasUnreadNotif) {
     hasUnreadNotif = unread;
     if (!isSleeping) {

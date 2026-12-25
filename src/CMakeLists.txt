@@ -376,8 +376,9 @@ list(APPEND SOURCE_FILES
         displayapp/screens/SystemInfo.cpp
         displayapp/screens/Label.cpp
         displayapp/screens/FirmwareUpdate.cpp
-        displayapp/screens/Music.cpp
-        displayapp/screens/Navigation.cpp
+        #displayapp/screens/Music.cpp
+        #displayapp/screens/Navigation.cpp
+        displayapp/screens/Calendar.cpp
         displayapp/screens/Metronome.cpp
         displayapp/screens/Motion.cpp
         displayapp/screens/Weather.cpp
@@ -482,18 +483,13 @@ list(APPEND SOURCE_FILES
         components/motion/MotionController.cpp
         components/ble/NimbleController.cpp
         components/ble/DeviceInformationService.cpp
-        components/ble/CurrentTimeClient.cpp
-        components/ble/AlertNotificationClient.cpp
         components/ble/DfuService.cpp
         components/ble/CurrentTimeService.cpp
         components/ble/AlertNotificationService.cpp
-        components/ble/MusicService.cpp
         components/ble/SimpleWeatherService.cpp
-        components/ble/NavigationService.cpp
         components/ble/BatteryInformationService.cpp
         components/ble/FSService.cpp
         components/ble/ImmediateAlertService.cpp
-        components/ble/ServiceDiscovery.cpp
         components/ble/HeartRateService.cpp
         components/ble/MotionService.cpp
         components/ble/HomeAssistantService.cpp
@@ -507,6 +503,7 @@ list(APPEND SOURCE_FILES
         components/lucid/LucidController.cpp
         components/stopwatch/StopWatchController.cpp
         components/alarm/AlarmController.cpp
+        components/calendar/CalendarController.cpp
         components/fs/FS.cpp
         drivers/Cst816s.cpp
         FreeRTOS/port.c
@@ -558,18 +555,13 @@ list(APPEND RECOVERY_SOURCE_FILES
         components/motion/MotionController.cpp
         components/ble/NimbleController.cpp
         components/ble/DeviceInformationService.cpp
-        components/ble/CurrentTimeClient.cpp
-        components/ble/AlertNotificationClient.cpp
         components/ble/DfuService.cpp
         components/ble/CurrentTimeService.cpp
         components/ble/AlertNotificationService.cpp
-        components/ble/MusicService.cpp
         components/ble/SimpleWeatherService.cpp
         components/ble/BatteryInformationService.cpp
         components/ble/FSService.cpp
         components/ble/ImmediateAlertService.cpp
-        components/ble/ServiceDiscovery.cpp
-        components/ble/NavigationService.cpp
         components/ble/HeartRateService.cpp
         components/ble/MotionService.cpp
         components/ble/HomeAssistantService.cpp
@@ -662,6 +654,7 @@ set(INCLUDE_FILES
         displayapp/screens/Breakout.h
         displayapp/screens/GameMenu.h
         displayapp/screens/Yahtzee.h
+        displayapp/screens/Calendar.h
         displayapp/screens/Alarm.h
         displayapp/Colors.h
         displayapp/widgets/Counter.h
@@ -690,15 +683,11 @@ set(INCLUDE_FILES
         components/ble/NotificationManager.h
         components/ble/NimbleController.h
         components/ble/DeviceInformationService.h
-        components/ble/CurrentTimeClient.h
-        components/ble/AlertNotificationClient.h
         components/ble/DfuService.h
         components/firmwarevalidator/FirmwareValidator.h
         components/ble/BatteryInformationService.h
         components/ble/FSService.h
         components/ble/ImmediateAlertService.h
-        components/ble/ServiceDiscovery.h
-        components/ble/BleClient.h
         components/ble/HeartRateService.h
         components/ble/MotionService.h
         components/ble/SimpleWeatherService.h
@@ -707,6 +696,7 @@ set(INCLUDE_FILES
         components/breathe/BreatheController.h
         components/stopwatch/StopWatchController.h
         components/alarm/AlarmController.h
+        components/calendar/CalendarController.h
         drivers/Cst816s.h
         FreeRTOS/portmacro.h
         FreeRTOS/portmacro_cmsis.h

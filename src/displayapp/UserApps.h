@@ -8,6 +8,7 @@
 #include "displayapp/screens/Breathe.h"
 #include "displayapp/screens/Lucid.h"
 #include "displayapp/screens/BubbleLevel.h"
+#include "displayapp/screens/Calendar.h"
 #include "displayapp/screens/SolarCompass.h"
 #include "displayapp/screens/Calculator.h"
 #include "displayapp/screens/CookingTimer.h"
@@ -161,6 +162,27 @@ namespace Pinetime {
     constexpr auto exerciseApps = CreateAppDescriptions(ExerciseAppTypes {});
     constexpr auto utilitiesApps = CreateAppDescriptions(UtilitiesAppTypes {});
     constexpr auto haApps = CreateAppDescriptions(HomeAssistantAppTypes {});
+    constexpr auto officeApps = CreateAppDescriptions(OfficeAppTypes {});
+
+    inline Screens::Screen* CreateTileMenu(AppControllers& controllers, const AppDescription* descs, size_t count) {
+      std::array<Screens::Tile::Applications, 6> apps {};
+      for (size_t i = 0; i < 6; ++i) {
+        if (i < count) {
+          apps[i] = {descs[i].icon, descs[i].app, descs[i].isAvailable(controllers.filesystem)};
+        } else {
+          apps[i] = {"", Apps::None, false};
+        }
+      }
+      return new Screens::Tile(0,
+                               1,
+                               controllers.displayApp,
+                               controllers.settingsController,
+                               controllers.batteryController,
+                               controllers.bleController,
+                               controllers.alarmController,
+                               controllers.dateTimeController,
+                               apps);
+    }
 
     template <>
     struct AppTraits<Apps::TimeMenu> {
@@ -168,18 +190,8 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::clock;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        std::array<Screens::Tile::Applications, TimeAppTypes::Count> apps;
-        std::ranges::transform(timeApps, apps.begin(), [&controllers](const auto& subApp) {
-          return Screens::Tile::Applications {subApp.icon, subApp.app, subApp.isAvailable(controllers.filesystem)};
-        });
-        return new Screens::ApplicationList<TimeAppTypes::Count>(controllers.displayApp,
-                                                                 controllers.settingsController,
-                                                                 controllers.batteryController,
-                                                                 controllers.bleController,
-                                                                 controllers.alarmController,
-                                                                 controllers.dateTimeController,
-                                                                 controllers.filesystem,
-                                                                 std::move(apps));
+        static_assert(TimeAppTypes::Count <= 6);
+        return CreateTileMenu(controllers, timeApps.data(), timeApps.size());
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
@@ -193,18 +205,8 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::gamepad;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        std::array<Screens::Tile::Applications, GameAppTypes::Count> apps;
-        std::ranges::transform(gameApps, apps.begin(), [&controllers](const auto& subApp) {
-          return Screens::Tile::Applications {subApp.icon, subApp.app, subApp.isAvailable(controllers.filesystem)};
-        });
-        return new Screens::ApplicationList<GameAppTypes::Count>(controllers.displayApp,
-                                                                 controllers.settingsController,
-                                                                 controllers.batteryController,
-                                                                 controllers.bleController,
-                                                                 controllers.alarmController,
-                                                                 controllers.dateTimeController,
-                                                                 controllers.filesystem,
-                                                                 std::move(apps));
+        static_assert(GameAppTypes::Count <= 6);
+        return CreateTileMenu(controllers, gameApps.data(), gameApps.size());
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
@@ -218,18 +220,8 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::handHeart;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        std::array<Screens::Tile::Applications, ExerciseAppTypes::Count> apps;
-        std::ranges::transform(exerciseApps, apps.begin(), [&controllers](const auto& subApp) {
-          return Screens::Tile::Applications {subApp.icon, subApp.app, subApp.isAvailable(controllers.filesystem)};
-        });
-        return new Screens::ApplicationList<ExerciseAppTypes::Count>(controllers.displayApp,
-                                                                     controllers.settingsController,
-                                                                     controllers.batteryController,
-                                                                     controllers.bleController,
-                                                                     controllers.alarmController,
-                                                                     controllers.dateTimeController,
-                                                                     controllers.filesystem,
-                                                                     std::move(apps));
+        static_assert(ExerciseAppTypes::Count <= 6);
+        return CreateTileMenu(controllers, exerciseApps.data(), exerciseApps.size());
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
@@ -243,18 +235,8 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::wrench;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        std::array<Screens::Tile::Applications, UtilitiesAppTypes::Count> apps;
-        std::ranges::transform(utilitiesApps, apps.begin(), [&controllers](const auto& subApp) {
-          return Screens::Tile::Applications {subApp.icon, subApp.app, subApp.isAvailable(controllers.filesystem)};
-        });
-        return new Screens::ApplicationList<UtilitiesAppTypes::Count>(controllers.displayApp,
-                                                                      controllers.settingsController,
-                                                                      controllers.batteryController,
-                                                                      controllers.bleController,
-                                                                      controllers.alarmController,
-                                                                      controllers.dateTimeController,
-                                                                      controllers.filesystem,
-                                                                      std::move(apps));
+        static_assert(UtilitiesAppTypes::Count <= 6);
+        return CreateTileMenu(controllers, utilitiesApps.data(), utilitiesApps.size());
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
@@ -268,18 +250,23 @@ namespace Pinetime {
       static constexpr const char* icon = Screens::Symbols::home;
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        std::array<Screens::Tile::Applications, HomeAssistantAppTypes::Count> apps;
-        std::ranges::transform(haApps, apps.begin(), [&controllers](const auto& subApp) {
-          return Screens::Tile::Applications {subApp.icon, subApp.app, subApp.isAvailable(controllers.filesystem)};
-        });
-        return new Screens::ApplicationList<HomeAssistantAppTypes::Count>(controllers.displayApp,
-                                                                          controllers.settingsController,
-                                                                          controllers.batteryController,
-                                                                          controllers.bleController,
-                                                                          controllers.alarmController,
-                                                                          controllers.dateTimeController,
-                                                                          controllers.filesystem,
-                                                                          std::move(apps));
+        static_assert(HomeAssistantAppTypes::Count <= 6);
+        return CreateTileMenu(controllers, haApps.data(), haApps.size());
+      }
+
+      static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
+        return true;
+      }
+    };
+
+    template <>
+    struct AppTraits<Apps::OfficeMenu> {
+      static constexpr Apps app = Apps::OfficeMenu;
+      static constexpr const char* icon = Screens::Symbols::list;
+
+      static Screens::Screen* Create(AppControllers& controllers) {
+        static_assert(OfficeAppTypes::Count <= 6);
+        return CreateTileMenu(controllers, officeApps.data(), officeApps.size());
       }
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {

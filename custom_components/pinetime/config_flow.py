@@ -205,6 +205,16 @@ class PineTimeOptionsFlow(OptionsFlow):
         )
 
         # Notification mirroring toggles
+        cal_ents_val = opts.get("calendar_entities")
+        cal_ents_key = (
+            vol.Optional("calendar_entities", description={"suggested_value": cal_ents_val})
+            if cal_ents_val
+            else vol.Optional("calendar_entities")
+        )
+        schema_dict[cal_ents_key] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["calendar"], multiple=True)
+        )
+
         schema_dict[
             vol.Optional(
                 "forward_phone_notifications",

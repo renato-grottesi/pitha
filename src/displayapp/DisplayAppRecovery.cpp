@@ -118,11 +118,8 @@ void DisplayApp::Register(Pinetime::System::SystemTask* /*systemTask*/) {
 void DisplayApp::Register(Pinetime::Controllers::SimpleWeatherService* /*weatherService*/) {
 }
 
-void DisplayApp::Register(Pinetime::Controllers::MusicService* /*musicService*/) {
-}
-
-void DisplayApp::Register(Pinetime::Controllers::NavigationService* /*NavigationService*/) {
-}
-
 void DisplayApp::Register(Pinetime::Controllers::HomeAssistantService* /*haService*/) {
+}
+
+void DisplayApp::Register(Pinetime::Controllers::CalendarController* /*calendarController*/) {
 }

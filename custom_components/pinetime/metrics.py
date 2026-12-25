@@ -4,9 +4,11 @@ Kept free of Home Assistant imports so parsers can be unit-tested standalone.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 import struct
 from typing import Any
+import unicodedata
+import zlib
 
 STEPS_MAGIC = 0x53545031  # "STP1"
 BREATHE_MAGIC = 0x42525448  # "BRTH"
@@ -352,3 +354,291 @@ def format_ans_alert(
         return header + title_b + b"\x00" + msg_b
     single = clean_msg or clean_title
     return header + _truncate_utf8(single, ANS_MAX_PAYLOAD_BYTES)
+
+
+# /calendar.dat binary format (16 B CalHeader + up to 256 x 64 B CalEvent records)
+CALENDAR_MAGIC = 0x314C4143  # "CAL1" in little-endian ('C','A','L','1')
+CALENDAR_VERSION = 1
+CALENDAR_MAX_EVENTS = 256
+CAL_FLAG_ALL_DAY = 0x01
+CAL_FLAG_NO_REMINDER = 0x02
+CAL_REMINDER_DEFAULT_MIN = 10
+CAL_REMINDER_DISABLED = 0xFF
+
+CAL_HEADER_STRUCT = struct.Struct("<IBBHII")  # 16 bytes
+CAL_EVENT_STRUCT = struct.Struct("<IHBB36s20s")  # 64 bytes
+
+_UNICODE_PUNCT_TABLE = str.maketrans(
+    {
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u2032": "'",
+        "`": "'",
+        "\u00b4": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u00ab": '"',
+        "\u00bb": '"',
+        "\u2033": '"',
+        "\u2026": "...",
+        "\u00b7": "-",
+        "\u2022": "-",
+        "\u2023": "-",
+        "\u25aa": "-",
+        "\u25cf": "-",
+        "\u2192": "->",
+        "\u2190": "<-",
+        "\u00d7": "x",
+        "\u00a0": " ",
+        "\u202f": " ",
+        "\u2009": " ",
+        "\u200b": "",
+        "\u200c": "",
+        "\u200d": "",
+        "\ufeff": "",
+        "\u00df": "ss",
+        "\u00f8": "o",
+        "\u00d8": "O",
+        "\u00e6": "ae",
+        "\u00c6": "AE",
+        "\u0153": "oe",
+        "\u0152": "OE",
+        "\u0142": "l",
+        "\u0141": "L",
+        "\u0111": "d",
+        "\u0110": "D",
+    }
+)
+
+
+def sanitize_calendar_text(text: str | None, max_chars: int) -> str:
+    """Sanitize Unicode text/emojis to printable ASCII (0x20..0x7E) for LVGL JetBrains Mono."""
+    if not text or max_chars <= 0:
+        return ""
+    s = str(text).replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    s = s.translate(_UNICODE_PUNCT_TABLE)
+    s = unicodedata.normalize("NFKD", s)
+    ascii_chars = [ch for ch in s if 0x20 <= ord(ch) <= 0x7E]
+    collapsed = " ".join("".join(ascii_chars).split())
+    return collapsed[:max_chars]
+
+
+def parse_calendar_dt_to_watch_epoch(
+    val: datetime | date | str | None,
+    local_tz: tzinfo = timezone.utc,
+) -> tuple[int, bool] | None:
+    """Convert an HA calendar date/datetime/ISO string to (watch_local_epoch, is_all_day).
+
+    InfiniTime stores local wall-clock time directly as Unix epoch seconds.
+    """
+    if val is None:
+        return None
+    if isinstance(val, str):
+        raw = val.strip()
+        if not raw:
+            return None
+        # Pure YYYY-MM-DD date string -> all-day event
+        if len(raw) == 10 and "T" not in raw and " " not in raw:
+            try:
+                d_val = date.fromisoformat(raw)
+            except ValueError:
+                return None
+            dt_wall = datetime(
+                d_val.year, d_val.month, d_val.day, 0, 0, 0, tzinfo=timezone.utc
+            )
+            return int(dt_wall.timestamp()), True
+        iso_norm = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        try:
+            dt_parsed = datetime.fromisoformat(iso_norm)
+        except ValueError:
+            return None
+        val = dt_parsed
+
+    if isinstance(val, datetime):
+        if val.tzinfo is not None:
+            dt_local = val.astimezone(local_tz)
+        else:
+            dt_local = val
+        epoch = int(dt_local.replace(tzinfo=timezone.utc).timestamp())
+        return epoch, False
+
+    if isinstance(val, date):
+        dt_wall = datetime(val.year, val.month, val.day, 0, 0, 0, tzinfo=timezone.utc)
+        return int(dt_wall.timestamp()), True
+
+    return None
+
+
+def pack_calendar_dat(
+    raw_events: list[dict[str, Any]],
+    sync_epoch: int,
+    local_tz: tzinfo = timezone.utc,
+    min_end_epoch: int | None = None,
+) -> tuple[bytes, int, int]:
+    """Normalize, sort, cap at 256, and pack calendar events into /calendar.dat format.
+
+    Returns (binary_blob, payload_crc32, packed_count).
+    """
+    normalized: list[tuple[int, int, int, int, str, str]] = []
+    seen: set[tuple[int, int, bool, str, str]] = set()
+
+    for ev in raw_events:
+        if not isinstance(ev, dict):
+            continue
+        start_parsed = parse_calendar_dt_to_watch_epoch(ev.get("start"), local_tz)
+        if start_parsed is None:
+            continue
+        start_epoch, is_all_day = start_parsed
+        if start_epoch <= 0 or start_epoch > 0xFFFFFFFF:
+            continue
+
+        end_parsed = parse_calendar_dt_to_watch_epoch(ev.get("end"), local_tz)
+        if end_parsed is not None and end_parsed[0] >= start_epoch:
+            end_epoch = end_parsed[0]
+            dur_min = round((end_epoch - start_epoch) / 60)
+        else:
+            dur_min = 1440 if is_all_day else 0
+
+        if is_all_day and dur_min <= 0:
+            dur_min = 1440
+        dur_min = max(0, min(65535, int(dur_min)))
+        eff_end = start_epoch + (dur_min * 60 if dur_min > 0 else 60)
+        if min_end_epoch is not None and eff_end <= min_end_epoch:
+            continue
+
+        title = sanitize_calendar_text(
+            ev.get("summary") or ev.get("title") or "Event", 35
+        ) or "Event"
+        location = sanitize_calendar_text(ev.get("location") or "", 19)
+
+        dedup_key = (start_epoch, dur_min, is_all_day, title, location)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+
+        color_idx = int(ev.get("color_idx", 0) or 0) & 0x03
+        no_rem = bool(ev.get("no_reminder", False))
+        if is_all_day:
+            flags = CAL_FLAG_ALL_DAY | CAL_FLAG_NO_REMINDER | (color_idx << 2)
+            reminder_min = CAL_REMINDER_DISABLED
+        elif no_rem:
+            flags = CAL_FLAG_NO_REMINDER | (color_idx << 2)
+            reminder_min = CAL_REMINDER_DISABLED
+        else:
+            raw_rem = ev.get("reminder_min")
+            rem_val = (
+                CAL_REMINDER_DEFAULT_MIN
+                if raw_rem is None
+                else max(0, min(240, int(raw_rem)))
+            )
+            flags = color_idx << 2
+            reminder_min = rem_val
+
+        normalized.append(
+            (start_epoch, dur_min, flags, reminder_min, title, location)
+        )
+
+    # CalEvent array MUST be sorted ascending by startEpoch
+    normalized.sort(
+        key=lambda item: (
+            item[0],
+            0 if (item[2] & CAL_FLAG_ALL_DAY) else 1,
+            item[1],
+            item[4],
+        )
+    )
+    capped = normalized[:CALENDAR_MAX_EVENTS]
+
+    chunks: list[bytes] = []
+    for start_epoch, dur_min, flags, reminder_min, title, location in capped:
+        chunks.append(
+            CAL_EVENT_STRUCT.pack(
+                start_epoch & 0xFFFFFFFF,
+                dur_min & 0xFFFF,
+                flags & 0xFF,
+                reminder_min & 0xFF,
+                title.encode("ascii", errors="ignore")[:35],
+                location.encode("ascii", errors="ignore")[:19],
+            )
+        )
+
+    payload = b"".join(chunks)
+    payload_crc32 = zlib.crc32(payload) & 0xFFFFFFFF
+    count = len(capped)
+    header = CAL_HEADER_STRUCT.pack(
+        CALENDAR_MAGIC,
+        CALENDAR_VERSION,
+        0,
+        count,
+        sync_epoch & 0xFFFFFFFF,
+        payload_crc32,
+    )
+    return header + payload, payload_crc32, count
+
+
+def parse_calendar_header_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse the 16-byte /calendar.dat header."""
+    if len(data) < CAL_HEADER_STRUCT.size:
+        return None
+    magic, version, reserved, count, sync_epoch, payload_crc32 = (
+        CAL_HEADER_STRUCT.unpack_from(data, 0)
+    )
+    if (
+        magic != CALENDAR_MAGIC
+        or version != CALENDAR_VERSION
+        or count > CALENDAR_MAX_EVENTS
+    ):
+        return None
+    return {
+        "version": version,
+        "reserved": reserved,
+        "count": count,
+        "sync_epoch": sync_epoch,
+        "payload_crc32": payload_crc32,
+    }
+
+
+def parse_calendar_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse and CRC32-verify a complete /calendar.dat binary blob."""
+    hdr = parse_calendar_header_dat(data)
+    if hdr is None:
+        return None
+    expected_len = CAL_HEADER_STRUCT.size + hdr["count"] * CAL_EVENT_STRUCT.size
+    if len(data) != expected_len:
+        return None
+    payload = data[CAL_HEADER_STRUCT.size :]
+    if (zlib.crc32(payload) & 0xFFFFFFFF) != hdr["payload_crc32"]:
+        return None
+    events: list[dict[str, Any]] = []
+    for i in range(hdr["count"]):
+        off = i * CAL_EVENT_STRUCT.size
+        start_epoch, dur_min, flags, reminder_min, raw_title, raw_loc = (
+            CAL_EVENT_STRUCT.unpack_from(payload, off)
+        )
+        title = raw_title.split(b"\x00", 1)[0].decode("ascii", errors="replace")
+        location = raw_loc.split(b"\x00", 1)[0].decode("ascii", errors="replace")
+        events.append(
+            {
+                "start_epoch": start_epoch,
+                "duration_min": dur_min,
+                "flags": flags,
+                "all_day": bool(flags & CAL_FLAG_ALL_DAY),
+                "no_reminder": bool(flags & CAL_FLAG_NO_REMINDER),
+                "color_idx": (flags >> 2) & 0x03,
+                "reminder_min": reminder_min,
+                "title": title,
+                "location": location,
+            }
+        )
+    return {**hdr, "events": events}

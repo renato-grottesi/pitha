@@ -478,7 +478,7 @@ void WatchFacePolygons::DrawColorSplit(lv_obj_t* obj, const lv_area_t* clipArea)
 }
 
 void WatchFacePolygons::Refresh() {
-  const bool unread = notificationManager.AreNewNotificationsAvailable();
+  const bool unread = !notificationManager.IsEmpty();
   if (unread != hasUnreadNotif) {
     hasUnreadNotif = unread;
     lv_obj_invalidate(bgObject);

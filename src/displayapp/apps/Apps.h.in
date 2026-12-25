@@ -49,6 +49,8 @@ namespace Pinetime {
       ExerciseMenu,
       UtilitiesMenu,
       HomeAssistantMenu,
+      OfficeMenu,
+      Calendar,
       HaLights,
       HaSwitches,
       HaThermostat,
@@ -109,6 +111,7 @@ namespace Pinetime {
     using UtilitiesAppTypes = TypeList<Apps::Metronome, Apps::Calculator, Apps::BubbleLevel, Apps::SolarCompass, Apps::Tabletop>;
     using HomeAssistantAppTypes =
       TypeList<Apps::HaLights, Apps::HaSwitches, Apps::HaThermostat, Apps::HaTemperatures, Apps::Weather, Apps::HaTvRemote>;
+    using OfficeAppTypes = TypeList<Apps::Calendar>;
 
     template <WatchFace... Ws>
     struct WatchFaceTypeList {

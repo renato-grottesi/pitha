@@ -38,19 +38,15 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
     fs {fs},
     dfuService {systemTask, bleController, spiNorFlash},
 
-    currentTimeClient {dateTimeController},
     anService {systemTask, notificationManager},
-    alertNotificationClient {systemTask, notificationManager},
     currentTimeService {dateTimeController},
-    musicService {*this},
     weatherService {dateTimeController},
     batteryInformationService {batteryController},
     immediateAlertService {systemTask, notificationManager},
     heartRateService {*this, heartRateController},
     motionService {*this, motionController},
     fsService {systemTask, fs},
-    haService {*this},
-    serviceDiscovery({&currentTimeClient, &alertNotificationClient}) {
+    haService {*this} {
   haService.SetWeatherService(&weatherService);
 }
 
@@ -88,11 +84,8 @@ void NimbleController::Init() {
   ble_svc_gatt_init();
 
   deviceInformationService.Init();
-  currentTimeClient.Init();
   currentTimeService.Init();
-  musicService.Init();
   weatherService.Init();
-  navService.Init();
   anService.Init();
   dfuService.Init();
   batteryInformationService.Init();
@@ -207,8 +200,6 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
 
       if (event->connect.status != 0) {
         /* Connection failed; resume advertising. */
-        currentTimeClient.Reset();
-        alertNotificationClient.Reset();
         connectionHandle = BLE_HS_CONN_HANDLE_NONE;
         bleController.Disconnect();
         fastAdvCount = 0;
@@ -244,8 +235,6 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
         PersistBond(event->disconnect.conn);
       }
 
-      currentTimeClient.Reset();
-      alertNotificationClient.Reset();
       connectionHandle = BLE_HS_CONN_HANDLE_NONE;
       bleController.PendingConnectionApproval(false);
       if (bleController.IsConnected()) {
@@ -386,16 +375,6 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       /* Peer sent us a notification or indication. */
       /* Attribute data is contained in event->notify_rx.attr_data. */
       NRF_LOG_INFO("Notify event : BLE_GAP_EVENT_NOTIFY_RX");
-      size_t notifSize = OS_MBUF_PKTLEN(event->notify_rx.om);
-
-      NRF_LOG_INFO("received %s; conn_handle=%d attr_handle=%d "
-                   "attr_len=%d",
-                   event->notify_rx.indication ? "indication" : "notification",
-                   event->notify_rx.conn_handle,
-                   event->notify_rx.attr_handle,
-                   notifSize);
-
-      alertNotificationClient.OnNotification(event);
     } break;
 
     case BLE_GAP_EVENT_NOTIFY_TX:
@@ -411,12 +390,6 @@ int NimbleController::OnGAPEvent(ble_gap_event* event) {
       break;
   }
   return 0;
-}
-
-void NimbleController::StartDiscovery() {
-  if (connectionHandle != BLE_HS_CONN_HANDLE_NONE) {
-    serviceDiscovery.StartDiscovery(connectionHandle);
-  }
 }
 
 uint16_t NimbleController::connHandle() {
@@ -454,15 +427,11 @@ void NimbleController::RestartBluetooth() {
   if (connectionHandle != BLE_HS_CONN_HANDLE_NONE) {
     int rc = ble_gap_terminate(connectionHandle, BLE_ERR_REM_USER_CONN_TERM);
     if (rc != 0) {
-      currentTimeClient.Reset();
-      alertNotificationClient.Reset();
       connectionHandle = BLE_HS_CONN_HANDLE_NONE;
       bleController.Disconnect();
       StartAdvertising();
     }
   } else {
-    currentTimeClient.Reset();
-    alertNotificationClient.Reset();
     bleController.Disconnect();
     StartAdvertising();
   }

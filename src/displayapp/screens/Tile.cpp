@@ -81,6 +81,156 @@ namespace {
     }
     return LV_DESIGN_RES_OK;
   }
+
+  lv_design_res_t OfficeIconDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    if (mode != LV_DESIGN_DRAW_MAIN) {
+      return LV_DESIGN_RES_OK;
+    }
+    const lv_coord_t cx = static_cast<lv_coord_t>((obj->coords.x1 + obj->coords.x2) / 2);
+    const lv_coord_t cy = static_cast<lv_coord_t>((obj->coords.y1 + obj->coords.y2) / 2);
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_opa = LV_OPA_COVER;
+
+    // Top briefcase handle (outer white loop + dark cutout)
+    dsc.bg_color = LV_COLOR_WHITE;
+    dsc.radius = 2;
+    const lv_area_t handleOuter {static_cast<lv_coord_t>(cx - 5),
+                                 static_cast<lv_coord_t>(cy - 10),
+                                 static_cast<lv_coord_t>(cx + 4),
+                                 static_cast<lv_coord_t>(cy - 5)};
+    lv_draw_rect(&handleOuter, clipArea, &dsc);
+
+    dsc.bg_color = BentoUi::kSurface;
+    dsc.radius = 1;
+    const lv_area_t handleInner {static_cast<lv_coord_t>(cx - 3),
+                                 static_cast<lv_coord_t>(cy - 8),
+                                 static_cast<lv_coord_t>(cx + 2),
+                                 static_cast<lv_coord_t>(cy - 5)};
+    lv_draw_rect(&handleInner, clipArea, &dsc);
+
+    // Rounded briefcase body (22x15 px)
+    dsc.bg_color = LV_COLOR_WHITE;
+    dsc.radius = 3;
+    const lv_area_t body {static_cast<lv_coord_t>(cx - 11),
+                          static_cast<lv_coord_t>(cy - 5),
+                          static_cast<lv_coord_t>(cx + 10),
+                          static_cast<lv_coord_t>(cy + 9)};
+    lv_draw_rect(&body, clipArea, &dsc);
+
+    // Dark horizontal lid seam + center clasp collar
+    dsc.bg_color = BentoUi::kSurface;
+    dsc.radius = 0;
+    const lv_area_t seam {static_cast<lv_coord_t>(cx - 11),
+                          static_cast<lv_coord_t>(cy + 1),
+                          static_cast<lv_coord_t>(cx + 10),
+                          static_cast<lv_coord_t>(cy + 2)};
+    lv_draw_rect(&seam, clipArea, &dsc);
+
+    dsc.radius = 1;
+    const lv_area_t claspCut {static_cast<lv_coord_t>(cx - 3),
+                              static_cast<lv_coord_t>(cy - 1),
+                              static_cast<lv_coord_t>(cx + 2),
+                              static_cast<lv_coord_t>(cy + 4)};
+    lv_draw_rect(&claspCut, clipArea, &dsc);
+
+    // White center clasp latch
+    dsc.bg_color = LV_COLOR_WHITE;
+    const lv_area_t clasp {static_cast<lv_coord_t>(cx - 2),
+                           static_cast<lv_coord_t>(cy),
+                           static_cast<lv_coord_t>(cx + 1),
+                           static_cast<lv_coord_t>(cy + 3)};
+    lv_draw_rect(&clasp, clipArea, &dsc);
+    return LV_DESIGN_RES_OK;
+  }
+
+  lv_design_res_t CalendarIconDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    if (mode != LV_DESIGN_DRAW_MAIN) {
+      return LV_DESIGN_RES_OK;
+    }
+    const lv_coord_t cx = static_cast<lv_coord_t>((obj->coords.x1 + obj->coords.x2) / 2);
+    const lv_coord_t cy = static_cast<lv_coord_t>((obj->coords.y1 + obj->coords.y2) / 2);
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_opa = LV_OPA_COVER;
+
+    // Rounded calendar outline + solid top header bar (20x18 px)
+    dsc.bg_color = LV_COLOR_WHITE;
+    dsc.radius = 3;
+    const lv_area_t frame {static_cast<lv_coord_t>(cx - 10),
+                           static_cast<lv_coord_t>(cy - 8),
+                           static_cast<lv_coord_t>(cx + 9),
+                           static_cast<lv_coord_t>(cy + 9)};
+    lv_draw_rect(&frame, clipArea, &dsc);
+
+    // Two top binder rings with subtle dark collar cutouts
+    dsc.bg_color = BentoUi::kSurface;
+    dsc.radius = 1;
+    const lv_area_t cutL {static_cast<lv_coord_t>(cx - 7),
+                          static_cast<lv_coord_t>(cy - 8),
+                          static_cast<lv_coord_t>(cx - 4),
+                          static_cast<lv_coord_t>(cy - 6)};
+    const lv_area_t cutR {static_cast<lv_coord_t>(cx + 3),
+                          static_cast<lv_coord_t>(cy - 8),
+                          static_cast<lv_coord_t>(cx + 6),
+                          static_cast<lv_coord_t>(cy - 6)};
+    lv_draw_rect(&cutL, clipArea, &dsc);
+    lv_draw_rect(&cutR, clipArea, &dsc);
+
+    dsc.bg_color = LV_COLOR_WHITE;
+    const lv_area_t ringL {static_cast<lv_coord_t>(cx - 6),
+                           static_cast<lv_coord_t>(cy - 11),
+                           static_cast<lv_coord_t>(cx - 5),
+                           static_cast<lv_coord_t>(cy - 7)};
+    const lv_area_t ringR {static_cast<lv_coord_t>(cx + 4),
+                           static_cast<lv_coord_t>(cy - 11),
+                           static_cast<lv_coord_t>(cx + 5),
+                           static_cast<lv_coord_t>(cy - 7)};
+    lv_draw_rect(&ringL, clipArea, &dsc);
+    lv_draw_rect(&ringR, clipArea, &dsc);
+
+    // Lower page cutout (leaves solid top bar and 2px white frame)
+    dsc.bg_color = BentoUi::kSurface;
+    dsc.radius = 1;
+    const lv_area_t page {static_cast<lv_coord_t>(cx - 8),
+                          static_cast<lv_coord_t>(cy - 2),
+                          static_cast<lv_coord_t>(cx + 7),
+                          static_cast<lv_coord_t>(cy + 7)};
+    lv_draw_rect(&page, clipArea, &dsc);
+
+    // 3x2 day grid dots
+    dsc.bg_color = LV_COLOR_WHITE;
+    dsc.radius = 0;
+    static constexpr int8_t kDotX[3] = {-6, -1, 4};
+    static constexpr int8_t kDotY[2] = {0, 4};
+    for (int r = 0; r < 2; ++r) {
+      for (int c = 0; c < 3; ++c) {
+        const lv_area_t dot {static_cast<lv_coord_t>(cx + kDotX[c]),
+                             static_cast<lv_coord_t>(cy + kDotY[r]),
+                             static_cast<lv_coord_t>(cx + kDotX[c] + 1),
+                             static_cast<lv_coord_t>(cy + kDotY[r] + 1)};
+        lv_draw_rect(&dot, clipArea, &dsc);
+      }
+    }
+    return LV_DESIGN_RES_OK;
+  }
+
+  lv_design_cb_t GetCustomTileIconCb(Pinetime::Applications::Apps app) {
+    switch (app) {
+      case Pinetime::Applications::Apps::PacRing:
+        return PacIconDesignCb;
+      case Pinetime::Applications::Apps::Dino:
+        return DinoIconDesignCb;
+      case Pinetime::Applications::Apps::OfficeMenu:
+        return OfficeIconDesignCb;
+      case Pinetime::Applications::Apps::Calendar:
+        return CalendarIconDesignCb;
+      default:
+        return nullptr;
+    }
+  }
 }
 
 Tile::Tile(uint8_t screenID,
@@ -123,13 +273,14 @@ Tile::Tile(uint8_t screenID,
     const lv_color_t border = valid ? BentoUi::kBorder : BentoUi::kBarBorder;
 
     if (valid) {
-      if (applications[i].application == Apps::PacRing || applications[i].application == Apps::Dino) {
+      const lv_design_cb_t customIconCb = GetCustomTileIconCb(applications[i].application);
+      if (customIconCb != nullptr) {
         tileBtns[i] = BentoUi::MakeButton(lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1, this, TileBtnEventCb);
         lv_obj_t* ico = lv_obj_create(tileBtns[i], nullptr);
         lv_obj_set_size(ico, 32, 32);
         lv_obj_align(ico, tileBtns[i], LV_ALIGN_CENTER, 0, 0);
         lv_obj_set_click(ico, false);
-        lv_obj_set_design_cb(ico, (applications[i].application == Apps::PacRing) ? PacIconDesignCb : DinoIconDesignCb);
+        lv_obj_set_design_cb(ico, customIconCb);
       } else {
         tileBtns[i] = BentoUi::MakeLabeledButton(
           lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1, applications[i].icon, LV_COLOR_WHITE, &jetbrains_mono_bold_20, this, TileBtnEventCb);

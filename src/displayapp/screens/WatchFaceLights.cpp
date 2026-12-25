@@ -587,7 +587,7 @@ void WatchFaceLights::Refresh() {
   }
 
   uint8_t targetRed = 0;
-  if (notificationManager.AreNewNotificationsAvailable()) {
+  if (!notificationManager.IsEmpty()) {
     constexpr uint32_t kPeriodTicks = 2u * configTICK_RATE_HZ;
     constexpr uint32_t kHalfTicks = configTICK_RATE_HZ;
     const uint32_t phase = static_cast<uint32_t>(xTaskGetTickCount()) % kPeriodTicks;

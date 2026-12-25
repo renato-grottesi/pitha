@@ -36,9 +36,8 @@ namespace Pinetime {
     class BrightnessController;
     class FS;
     class SimpleWeatherService;
-    class MusicService;
-    class NavigationService;
     class HomeAssistantService;
+    class CalendarController;
   }
 
   namespace System {
@@ -74,9 +73,8 @@ namespace Pinetime {
       void PushMessage(Pinetime::Applications::Display::Messages msg);
       void Register(Pinetime::System::SystemTask* systemTask);
       void Register(Pinetime::Controllers::SimpleWeatherService* weatherService);
-      void Register(Pinetime::Controllers::MusicService* musicService);
-      void Register(Pinetime::Controllers::NavigationService* NavigationService);
       void Register(Pinetime::Controllers::HomeAssistantService* haService);
+      void Register(Pinetime::Controllers::CalendarController* calendarController);
 
     private:
       TaskHandle_t taskHandle;

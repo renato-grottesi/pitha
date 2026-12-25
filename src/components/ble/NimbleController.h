@@ -7,20 +7,15 @@
 #include <host/ble_gap.h>
 #undef max
 #undef min
-#include "components/ble/AlertNotificationClient.h"
 #include "components/ble/AlertNotificationService.h"
 #include "components/ble/BatteryInformationService.h"
 #include "components/ble/BleController.h"
-#include "components/ble/CurrentTimeClient.h"
 #include "components/ble/CurrentTimeService.h"
 #include "components/ble/DeviceInformationService.h"
 #include "components/ble/DfuService.h"
 #include "components/ble/FSService.h"
 #include "components/ble/HeartRateService.h"
 #include "components/ble/ImmediateAlertService.h"
-#include "components/ble/MusicService.h"
-#include "components/ble/NavigationService.h"
-#include "components/ble/ServiceDiscovery.h"
 #include "components/ble/MotionService.h"
 #include "components/ble/SimpleWeatherService.h"
 #include "components/ble/HomeAssistantService.h"
@@ -55,15 +50,6 @@ namespace Pinetime {
       void Init();
       void StartAdvertising();
       int OnGAPEvent(ble_gap_event* event);
-      void StartDiscovery();
-
-      Pinetime::Controllers::MusicService& music() {
-        return musicService;
-      };
-
-      Pinetime::Controllers::NavigationService& navigation() {
-        return navService;
-      };
 
       Pinetime::Controllers::AlertNotificationService& alertService() {
         return anService;
@@ -111,20 +97,15 @@ namespace Pinetime {
       DfuService dfuService;
 
       DeviceInformationService deviceInformationService;
-      CurrentTimeClient currentTimeClient;
       AlertNotificationService anService;
-      AlertNotificationClient alertNotificationClient;
       CurrentTimeService currentTimeService;
-      MusicService musicService;
       SimpleWeatherService weatherService;
-      NavigationService navService;
       BatteryInformationService batteryInformationService;
       ImmediateAlertService immediateAlertService;
       HeartRateService heartRateService;
       MotionService motionService;
       FSService fsService;
       HomeAssistantService haService;
-      ServiceDiscovery serviceDiscovery;
 
       uint8_t addrType;
       uint16_t connectionHandle = BLE_HS_CONN_HANDLE_NONE;

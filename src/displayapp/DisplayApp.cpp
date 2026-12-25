@@ -17,8 +17,6 @@
 #include "displayapp/screens/Paddle.h"
 #include "displayapp/screens/StopWatch.h"
 #include "displayapp/screens/Metronome.h"
-#include "displayapp/screens/Music.h"
-#include "displayapp/screens/Navigation.h"
 #include "displayapp/screens/Notifications.h"
 #include "displayapp/screens/SystemInfo.h"
 #include "displayapp/screens/Tile.h"
@@ -167,7 +165,6 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
                  nullptr,
                  this,
                  lvgl,
-                 nullptr,
                  nullptr,
                  nullptr} {
 }
@@ -429,7 +426,7 @@ void DisplayApp::Refresh() {
         // Since the active screen is not really an app, go back to Clock.
         if (currentApp == Apps::Launcher || currentApp == Apps::TimeMenu || currentApp == Apps::GamesMenu ||
             currentApp == Apps::ExerciseMenu || currentApp == Apps::UtilitiesMenu || currentApp == Apps::HomeAssistantMenu ||
-            currentApp == Apps::Notifications || currentApp == Apps::NotificationsPreview ||
+            currentApp == Apps::OfficeMenu || currentApp == Apps::Notifications || currentApp == Apps::NotificationsPreview ||
             currentApp == Apps::QuickSettings || currentApp == Apps::AtAGlance || currentApp == Apps::Settings) {
           LoadScreen(Apps::Clock, DisplayApp::FullRefreshDirections::None);
           appStackDirections.Reset();
@@ -777,15 +774,6 @@ void DisplayApp::Refresh() {
       PlayUiDoubleHaptic(22, 100, 36);
     }
   }
-
-  const bool bleNow = bleController.IsConnected();
-  if (!bleStateInit) {
-    bleStateInit = true;
-    wasBleConnected = bleNow;
-  } else if (bleNow != wasBleConnected) {
-    wasBleConnected = bleNow;
-    motorController.RunUiHaptic(14);
-  }
 }
 
 void DisplayApp::StartApp(Apps app, DisplayApp::FullRefreshDirections direction) {
@@ -828,18 +816,22 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
 
   switch (app) {
     case Apps::Launcher: {
-      std::array<Screens::Tile::Applications, UserAppTypes::Count> apps;
-      std::ranges::transform(userApps, apps.begin(), [this](const auto& userApp) {
-        return Screens::Tile::Applications {userApp.icon, userApp.app, userApp.isAvailable(controllers.filesystem)};
-      });
-      currentScreen = std::make_unique<Screens::ApplicationList<UserAppTypes::Count>>(this,
-                                                                                      settingsController,
-                                                                                      batteryController,
-                                                                                      bleController,
-                                                                                      alarmController,
-                                                                                      dateTimeController,
-                                                                                      filesystem,
-                                                                                      std::move(apps));
+      if constexpr (UserAppTypes::Count <= 6) {
+        currentScreen.reset(CreateTileMenu(controllers, userApps.data(), userApps.size()));
+      } else {
+        std::array<Screens::Tile::Applications, UserAppTypes::Count> apps;
+        std::ranges::transform(userApps, apps.begin(), [this](const auto& userApp) {
+          return Screens::Tile::Applications {userApp.icon, userApp.app, userApp.isAvailable(controllers.filesystem)};
+        });
+        currentScreen = std::make_unique<Screens::ApplicationList<UserAppTypes::Count>>(this,
+                                                                                        settingsController,
+                                                                                        batteryController,
+                                                                                        bleController,
+                                                                                        alarmController,
+                                                                                        dateTimeController,
+                                                                                        filesystem,
+                                                                                        std::move(apps));
+      }
     } break;
     case Apps::Clock: {
       const auto* watchFace = std::ranges::find_if(userWatchFaces, [this](const WatchFaceDescription& watchfaceDescription) {
@@ -1009,6 +1001,13 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
         currentScreen.reset(hd->create(controllers));
         break;
       }
+      const auto* od = std::ranges::find_if(officeApps, [app](const AppDescription& appDescription) {
+        return appDescription.app == app;
+      });
+      if (od != officeApps.end()) {
+        currentScreen.reset(od->create(controllers));
+        break;
+      }
       currentScreen.reset(userWatchFaces[0].create(controllers));
       break;
     }
@@ -1074,19 +1073,15 @@ void DisplayApp::Register(Pinetime::Controllers::SimpleWeatherService* weatherSe
   this->controllers.weatherController = weatherService;
 }
 
-void DisplayApp::Register(Pinetime::Controllers::MusicService* musicService) {
-  this->controllers.musicService = musicService;
-}
-
-void DisplayApp::Register(Pinetime::Controllers::NavigationService* NavigationService) {
-  this->controllers.navigationService = NavigationService;
-}
-
 void DisplayApp::Register(Pinetime::Controllers::HomeAssistantService* haService) {
   this->controllers.haService = haService;
   if (this->controllers.haService != nullptr) {
     this->controllers.haService->SetSettings(&settingsController);
   }
+}
+
+void DisplayApp::Register(Pinetime::Controllers::CalendarController* calendarController) {
+  this->controllers.calendarController = calendarController;
 }
 
 void DisplayApp::ApplyBrightness() {

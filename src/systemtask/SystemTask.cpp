@@ -50,19 +50,6 @@ namespace {
     }
     return h;
   }
-
-  // Howard Hinnant civil date -> days since 1970-01-01 (0 if year < 2024 / clock unsynced).
-  uint32_t DaysFromCivil(int32_t y, uint32_t m, uint32_t d) {
-    if (y < 2024 || m < 1 || m > 12 || d < 1 || d > 31) {
-      return 0;
-    }
-    y -= (m <= 2) ? 1 : 0;
-    const int32_t era = (y >= 0 ? y : y - 399) / 400;
-    const uint32_t yoe = static_cast<uint32_t>(y - era * 400);
-    const uint32_t doy = (153u * (m + (m > 2 ? -3 : 9)) + 2u) / 5u + d - 1u;
-    const uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
-    return static_cast<uint32_t>(era * 146097 + static_cast<int32_t>(doe) - 719468);
-  }
 #endif
 }
 
@@ -121,12 +108,17 @@ SystemTask::SystemTask(Drivers::SpiMaster& spi,
                      spiNorFlash,
                      heartRateController,
                      motionController,
-                     fs) {
+                     fs)
+#ifndef PINETIME_IS_RECOVERY
+    ,
+    calendarController {fs}
+#endif
+{
 }
 
 void SystemTask::Start() {
   systemTasksMsgQueue = xQueueCreate(10, 1);
-  if (pdPASS != xTaskCreate(SystemTask::Process, "MAIN", 350, this, 1, &taskHandle)) {
+  if (pdPASS != xTaskCreate(SystemTask::Process, "MAIN", 600, this, 1, &taskHandle)) {
     APP_ERROR_HANDLER(NRF_ERROR_NO_MEM);
   }
 }
@@ -180,12 +172,17 @@ void SystemTask::Work() {
   LoadSteps();
 #endif
   settingsController.Init();
+#ifndef PINETIME_IS_RECOVERY
+  calendarController.Init();
+  calendarController.ReloadFromFlash(CurrentLocalEpoch());
+#endif
 
   displayApp.Register(this);
   displayApp.Register(&nimbleController.weather());
-  displayApp.Register(&nimbleController.music());
-  displayApp.Register(&nimbleController.navigation());
   displayApp.Register(&nimbleController.homeAssistant());
+#ifndef PINETIME_IS_RECOVERY
+  displayApp.Register(&calendarController);
+#endif
   displayApp.Start(bootError);
 
   heartRateSensor.Init();
@@ -267,6 +264,8 @@ void SystemTask::Work() {
           }
 #ifndef PINETIME_IS_RECOVERY
           ReconcileStepsDate();
+          ReloadCalendarWithSpiGuard();
+          lastCalCheckMinute = 0xFF;
 #endif
           break;
         case Messages::OnNewNotification:
@@ -283,8 +282,6 @@ void SystemTask::Work() {
           break;
         case Messages::BleConnected:
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::NotifyDeviceActivity);
-          isBleDiscoveryTimerRunning = true;
-          bleDiscoveryTimer = 5;
           break;
         case Messages::BleFirmwareUpdateStarted:
           GoToRunning();
@@ -318,6 +315,12 @@ void SystemTask::Work() {
           if (fsTransferDepth > 0) {
             fsTransferDepth--;
           }
+#ifndef PINETIME_IS_RECOVERY
+          if (fsTransferDepth == 0 && calendarDirty.exchange(false, std::memory_order_acq_rel)) {
+            ReloadCalendarWithSpiGuard();
+            lastCalCheckMinute = 0xFF;
+          }
+#endif
           if (fsTransferDepth == 0 && fsFlashAwake.load(std::memory_order_relaxed)) {
             fsFlashAwake.store(false, std::memory_order_release);
             if (state == SystemTaskState::Sleeping) {
@@ -462,18 +465,17 @@ void SystemTask::Work() {
     elapsed = xTaskGetTickCount() - lastStateUpdate;
     if (elapsed >= stateUpdatePeriod) {
       UpdateMotion();
-      if (isBleDiscoveryTimerRunning) {
-        if (bleDiscoveryTimer == 0) {
-          isBleDiscoveryTimerRunning = false;
-          // Services discovery is deferred from 3 seconds to avoid the conflicts between the host communicating with the
-          // target and vice-versa. I'm not sure if this is the right way to handle this...
-          nimbleController.StartDiscovery();
-        } else {
-          bleDiscoveryTimer--;
-        }
-      }
       monitor.Process();
       NoInit_BackUpTime = dateTimeController.CurrentDateTime();
+#ifndef PINETIME_IS_RECOVERY
+      if (dateTimeController.Year() >= 2024) {
+        const uint8_t curMinute = dateTimeController.Minutes();
+        if (curMinute != lastCalCheckMinute) {
+          lastCalCheckMinute = curMinute;
+          CheckCalendarReminders();
+        }
+      }
+#endif
       if (nrf_gpio_pin_read(PinMap::Button) == 0) {
         watchdog.Reload();
       }
@@ -603,8 +605,66 @@ void SystemTask::HandleButtonAction(Controllers::ButtonActions action) {
 }
 
 #ifndef PINETIME_IS_RECOVERY
+uint32_t SystemTask::CurrentLocalEpoch() const {
+  if (dateTimeController.Year() < 2024) {
+    return 0;
+  }
+  const auto secs = std::chrono::duration_cast<std::chrono::seconds>(NoInit_BackUpTime.time_since_epoch()).count();
+  if (secs > 0) {
+    return static_cast<uint32_t>(secs);
+  }
+  const uint32_t day = CurrentStepsEpochDay();
+  if (day == 0) {
+    return 0;
+  }
+  return day * 86400u + static_cast<uint32_t>(dateTimeController.Hours()) * 3600u +
+         static_cast<uint32_t>(dateTimeController.Minutes()) * 60u + static_cast<uint32_t>(dateTimeController.Seconds());
+}
+
+void SystemTask::ReloadCalendarWithSpiGuard() {
+  const bool needWakeSpi = (state == SystemTaskState::Sleeping && !fsFlashAwake.load(std::memory_order_relaxed));
+  if (needWakeSpi) {
+    spi.Wakeup();
+    spiNorFlash.Wakeup();
+  }
+  calendarController.ReloadFromFlash(CurrentLocalEpoch());
+  if (needWakeSpi) {
+    if (BootloaderVersion::IsValid()) {
+      spiNorFlash.Sleep();
+    }
+    spi.Sleep();
+  }
+}
+
+void SystemTask::CheckCalendarReminders() {
+  const uint32_t nowEpoch = CurrentLocalEpoch();
+  if (nowEpoch == 0) {
+    return;
+  }
+  if (calendarController.NeedsDiskRefill()) {
+    ReloadCalendarWithSpiGuard();
+  }
+  const bool h12 = (settingsController.GetClockType() == Controllers::Settings::ClockType::H12);
+  if (calendarController.CheckReminders(nowEpoch, h12, notificationManager)) {
+    if (settingsController.GetNotificationStatus() == Pinetime::Controllers::Settings::Notification::On &&
+        !lucidSleepActive.load(std::memory_order_acquire)) {
+      if (IsSleeping()) {
+        GoToRunning();
+      }
+      displayApp.PushMessage(Pinetime::Applications::Display::Messages::NewNotification);
+    }
+  }
+  if (calendarController.NeedsDiskRefill()) {
+    ReloadCalendarWithSpiGuard();
+  }
+}
+
 uint32_t SystemTask::CurrentStepsEpochDay() const {
-  return DaysFromCivil(dateTimeController.Year(), static_cast<uint32_t>(dateTimeController.Month()), dateTimeController.Day());
+  const uint16_t y = dateTimeController.Year();
+  if (y < 2024) {
+    return 0;
+  }
+  return Controllers::CalendarController::DaysFromCivil(y, static_cast<int32_t>(dateTimeController.Month()), dateTimeController.Day());
 }
 
 void SystemTask::LoadSteps() {

@@ -558,6 +558,7 @@ const uint8_t bma425_config_file[] = {
   0x80, 0x2e, 0x18, 0x00, 0x80, 0x2e, 0x18, 0x00, 0x80, 0x2e, 0x18, 0x00
 };
 
+#if 0 /* Reclaimed 6,144 B Flash: watch hardware is BMA425 (uses bma425_config_file) */
 const uint8_t bma423_config_file[] = {
   0x80, 0x2e, 0xfe, 0x00, 0x80, 0x2e, 0xf1, 0x01, 0xc8, 0x2e, 0x00, 0x2e, 0x80, 0x2e, 0xfc, 0x00, 0x80, 0x2e, 0xfb,
   0x00, 0x80, 0x2e, 0xff, 0x00, 0x80, 0x2e, 0xfd, 0x00, 0x80, 0x2e, 0x42, 0xb0, 0x50, 0x39, 0x21, 0x2e, 0xb0, 0xf0,
@@ -884,6 +885,7 @@ const uint8_t bma423_config_file[] = {
   0x18, 0x00, 0x80, 0x2e, 0x18, 0x00, 0x80, 0x2e, 0x18, 0x00, 0x80, 0x2e, 0x18, 0x00, 0x80, 0x2e, 0x18, 0x00, 0x80,
   0x2e, 0x18, 0x00, 0x80, 0x2e, 0x18, 0x00
 };
+#endif
 
 /***************************************************************************/
 
@@ -972,7 +974,7 @@ int8_t bma423_init(struct bma4_dev *dev)
 
             dev->feature_len = BMA423_FEATURE_SIZE;
 
-            dev->config_size = sizeof(bma423_config_file);
+            dev->config_size = sizeof(bma425_config_file);
         }
         else
         {
@@ -1007,10 +1009,7 @@ int8_t bma423_write_config_file(struct bma4_dev *dev)
                 }
 
                 /*Assign stream data */
-                if(dev->chip_id == BMA423_CHIP_ID)
-                  dev->config_file_ptr = bma423_config_file;
-                else if(dev->chip_id == BMA425_CHIP_ID)
-                  dev->config_file_ptr = bma425_config_file;
+                dev->config_file_ptr = bma425_config_file;
                 rslt = bma4_write_config_file(dev);
             }
             else

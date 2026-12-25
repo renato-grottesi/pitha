@@ -44,6 +44,8 @@ TEMP_DEFAULT_NAMES = ["Kitchen", "Living", "Bedroom", "Office", "Outside", "Extr
 
 WEATHER_UPDATE_INTERVAL_SECONDS = 1800
 METRICS_SYNC_INTERVAL_SECONDS = 900
+CALENDAR_SYNC_INTERVAL_SECONDS = 1800
+CALENDAR_DAT_PATH = "/calendar.dat"
 
 # Maps Home Assistant weather condition strings to SimpleWeatherService::Icons
 WEATHER_CONDITION_MAP = {

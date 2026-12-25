@@ -45,6 +45,7 @@ namespace Pinetime {
     class MotionController;
     class TouchHandler;
     class SimpleWeatherService;
+    class CalendarController;
   }
 
   namespace System {
@@ -86,9 +87,8 @@ namespace Pinetime {
 
       void Register(Pinetime::System::SystemTask* systemTask);
       void Register(Pinetime::Controllers::SimpleWeatherService* weatherService);
-      void Register(Pinetime::Controllers::MusicService* musicService);
-      void Register(Pinetime::Controllers::NavigationService* NavigationService);
       void Register(Pinetime::Controllers::HomeAssistantService* haService);
+      void Register(Pinetime::Controllers::CalendarController* calendarController);
 
     private:
       Pinetime::Drivers::St7789& lcd;
@@ -172,8 +172,6 @@ namespace Pinetime {
       bool stepStateInit = false;
       bool stepGoalReachedToday = false;
       uint8_t lastStepDay = 0;
-      bool bleStateInit = false;
-      bool wasBleConnected = false;
 
       TickType_t CalculateSleepTime();
       TickType_t alwaysOnFrameCount;

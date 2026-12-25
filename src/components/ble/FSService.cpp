@@ -4,8 +4,15 @@
 #include "components/ble/NotificationManager.h"
 #include "components/settings/Settings.h"
 #include "systemtask/SystemTask.h"
+#include <cstring>
 
 using namespace Pinetime::Controllers;
+
+namespace {
+  bool IsCalendarPath(const char* path) {
+    return path != nullptr && (std::strcmp(path, "/calendar.dat") == 0 || std::strcmp(path, "calendar.dat") == 0);
+  }
+}
 
 constexpr ble_uuid16_t FSService::fsServiceUuid;
 constexpr ble_uuid128_t FSService::fsVersionUuid;
@@ -173,8 +180,19 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       if (res == 0) {
         fs.FileClose(&f);
         resp.status = 0x01;
+        if (IsCalendarPath(filepath)) {
+          if (fileSize <= 0) {
+            systemTask.SetCalendarTransferActive(false);
+            systemTask.MarkCalendarDirty();
+          } else {
+            systemTask.SetCalendarTransferActive(true);
+          }
+        }
       } else {
         resp.status = static_cast<int8_t>(res);
+        if (IsCalendarPath(filepath)) {
+          systemTask.SetCalendarTransferActive(false);
+        }
       }
       resp.freespace = std::min(fs.getSize() - (fs.GetFSSize() * fs.getBlockSize()), fileSize - header->offset);
       auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(WriteResponse));
@@ -198,6 +216,12 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       }
       if (res < 0) {
         resp.status = (int8_t) res;
+        if (IsCalendarPath(filepath)) {
+          systemTask.SetCalendarTransferActive(false);
+        }
+      } else if (IsCalendarPath(filepath) && static_cast<int>(header->offset + header->dataSize) >= fileSize) {
+        systemTask.SetCalendarTransferActive(false);
+        systemTask.MarkCalendarDirty();
       }
       resp.freespace = std::min(fs.getSize() - (fs.GetFSSize() * fs.getBlockSize()), fileSize - header->offset);
       auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(WriteResponse));
@@ -215,6 +239,10 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       resp.command = commands::DELETE_STATUS;
       int res = fs.FileDelete(path);
       resp.status = (res == 0) ? 0x01 : (int8_t) res;
+      if (IsCalendarPath(path)) {
+        systemTask.SetCalendarTransferActive(false);
+        systemTask.MarkCalendarDirty();
+      }
       auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(DelResponse));
       ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, om);
       break;
@@ -312,6 +340,10 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       resp.command = commands::MOVE_STATUS;
       int8_t res = (int8_t) fs.Rename(header->pathstr, path);
       resp.status = (res == 0) ? 1 : res;
+      if (IsCalendarPath(path) || IsCalendarPath(header->pathstr)) {
+        systemTask.SetCalendarTransferActive(false);
+        systemTask.MarkCalendarDirty();
+      }
       auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(MoveResponse));
       ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, om);
     }

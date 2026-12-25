@@ -27,6 +27,7 @@
   #include "displayapp/DisplayAppRecovery.h"
 #else
   #include "components/settings/Settings.h"
+  #include "components/calendar/CalendarController.h"
   #include "displayapp/DisplayApp.h"
 #endif
 
@@ -108,6 +109,20 @@ namespace Pinetime {
         lucidSleepActive.store(active, std::memory_order_release);
       }
 
+      void SetCalendarTransferActive(bool active) {
+#ifndef PINETIME_IS_RECOVERY
+        calendarController.SetTransferInProgress(active);
+#else
+        (void) active;
+#endif
+      }
+
+      void MarkCalendarDirty() {
+#ifndef PINETIME_IS_RECOVERY
+        calendarDirty.store(true, std::memory_order_release);
+#endif
+      }
+
     private:
       TaskHandle_t taskHandle;
 
@@ -139,8 +154,6 @@ namespace Pinetime {
 
       static void Process(void* instance);
       void Work();
-      bool isBleDiscoveryTimerRunning = false;
-      uint8_t bleDiscoveryTimer = 0;
       TimerHandle_t measureBatteryTimer;
       uint8_t wakeLocksHeld = 0;
       uint8_t fsTransferDepth = 0;
@@ -155,6 +168,14 @@ namespace Pinetime {
       void GoToSleep();
       void UpdateMotion();
 #ifndef PINETIME_IS_RECOVERY
+      Pinetime::Controllers::CalendarController calendarController;
+      std::atomic<bool> calendarDirty {false};
+      uint8_t lastCalCheckMinute = 0xFF;
+
+      uint32_t CurrentLocalEpoch() const;
+      void ReloadCalendarWithSpiGuard();
+      void CheckCalendarReminders();
+
       uint32_t CurrentStepsEpochDay() const;
       void LoadSteps();
       void SaveSteps(bool force);

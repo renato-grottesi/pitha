@@ -24,7 +24,9 @@ SCRATCH_SIZE = 0x1000;
 TLV_SIZE =  0x28; /* Metadata added by imgtool at the end of the image */
 SCRATCH_OFFSET = 0x7c000;
 MCUBOOT_APP_IMAGE_HEADER_SIZE = 0x20;
-MCUBOOT_APP_IMAGE_TRAILER_SIZE = 0x1b0;
+/* Real nRF52832 NVMC write_size=4 MCUBoot swap trailer is 128*3*4 + 32 + 16 = 0x630 (1584 B),
+   plus 0x400 reserve for .data initializers placed at _etext in ROM so signed image <= 473,552 B */
+MCUBOOT_APP_IMAGE_TRAILER_SIZE = 0xa30;
 APP_OFFSET = MCUBOOT_SIZE + MCUBOOT_APP_IMAGE_HEADER_SIZE;
 APP_SIZE = SCRATCH_OFFSET - MCUBOOT_SIZE - MCUBOOT_APP_IMAGE_HEADER_SIZE - MCUBOOT_APP_IMAGE_TRAILER_SIZE - TLV_SIZE;
 
