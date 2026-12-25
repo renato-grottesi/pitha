@@ -36,6 +36,8 @@ namespace Pinetime {
       Dice,
       Breakout,
       Yahtzee,
+      PacRing,
+      Dino,
       Weather,
       Pomodoro,
       CookingTimer,
@@ -98,7 +100,7 @@ namespace Pinetime {
 
     using UserAppTypes = TypeList<@USERAPP_TYPES@>;
     using TimeAppTypes = TypeList<Apps::Pomodoro, Apps::StopWatch, Apps::Alarm, Apps::Timer, Apps::CookingTimer>;
-    using GameAppTypes = TypeList<Apps::Paddle, Apps::Twos, Apps::Breakout, Apps::Yahtzee>;
+    using GameAppTypes = TypeList<Apps::Paddle, Apps::Twos, Apps::Breakout, Apps::Yahtzee, Apps::PacRing, Apps::Dino>;
 #ifdef PINETIME_ENABLE_HR_CAL
     using ExerciseAppTypes = TypeList<Apps::HeartRate, Apps::Steps, Apps::Breathe, Apps::Lucid, Apps::HeartRateCal>;
 #else

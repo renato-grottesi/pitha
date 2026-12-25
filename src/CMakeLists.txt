@@ -410,6 +410,8 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Breakout.cpp
         displayapp/screens/GameMenu.cpp
         displayapp/screens/Yahtzee.cpp
+        displayapp/screens/PacRing.cpp
+        displayapp/screens/Dino.cpp
         displayapp/screens/PassKey.cpp
         displayapp/screens/Error.cpp
         displayapp/screens/Alarm.cpp

@@ -28,6 +28,12 @@ void HeartRateController::SetKeepRunningWhileSleeping(bool keepRunning) {
   }
 }
 
+void HeartRateController::RefreshInterval() {
+  if (task != nullptr) {
+    task->PushMessage(Pinetime::Applications::HeartRateTask::Messages::RefreshInterval);
+  }
+}
+
 void HeartRateController::SetSampleCallback(SampleCallback cb, void* ctx) {
   if (cb != nullptr) {
     sampleCallbackCtx = ctx;

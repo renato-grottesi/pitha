@@ -28,8 +28,10 @@ namespace {
   }
 }
 
-SettingHealth::SettingHealth(Controllers::Settings& settingsController, Controllers::MotorController& motorController)
-  : settingsController {settingsController}, motorController {motorController} {
+SettingHealth::SettingHealth(Controllers::Settings& settingsController,
+                             Controllers::HeartRateController& heartRateController,
+                             Controllers::MotorController& motorController)
+  : settingsController {settingsController}, heartRateController {heartRateController}, motorController {motorController} {
   BentoUi::SetScreenBg();
   BentoUi::MakeHeader("Health", BentoUi::kCoral);
 
@@ -102,6 +104,7 @@ void SettingHealth::OnEvent(lv_obj_t* obj, lv_event_t event) {
     for (size_t i = 0; i < kHrOptions.size(); ++i) {
       if (obj == hrBtns[i]) {
         settingsController.SetHeartRateBackgroundMeasurementInterval(kHrOptions[i].intervalS);
+        heartRateController.RefreshInterval();
         motorController.RunUiHaptic(12);
         RefreshUI();
         return;

@@ -2014,6 +2014,7 @@ class PineTimeCoordinator:
                         "dips": rec["dips"],
                         "outcome": rec["outcome"],
                         "pulse_ms": rec["pulse_ms"],
+                        "conditions": rec["conditions"],
                     }
                     if not await self._async_append_sheet(sheets_entry_id, "Sleep", row):
                         break

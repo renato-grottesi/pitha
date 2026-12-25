@@ -121,6 +121,9 @@ void HeartRateTask::Work() {
   // Need to initialise lastMeasurementTime so that the first background measurement happens at a reasonable time
   lastMeasurementTime = xTaskGetTickCount();
   valueCurrentlyShown = false;
+  if (BackgroundMeasurementInterval().has_value()) {
+    state = States::Waiting;
+  }
 
   while (true) {
     TickType_t delay = CurrentTaskDelay();
@@ -171,6 +174,16 @@ void HeartRateTask::Work() {
             } else {
               newState = States::Waiting;
             }
+          }
+          break;
+        case Messages::RefreshInterval:
+          if (BackgroundMeasurementInterval().has_value()) {
+            if (state == States::Disabled) {
+              newState = States::Waiting;
+              lastMeasurementTime = xTaskGetTickCount() - BackgroundMeasurementInterval().value();
+            }
+          } else if (state == States::BackgroundMeasuring) {
+            newState = States::Waiting;
           }
           break;
         case Messages::Enable:
@@ -268,11 +281,18 @@ void HeartRateTask::StartMeasurement() {
   ppg.Reset(true);
   vTaskDelay(pdMS_TO_TICKS(50));
   measurementSucceeded = false;
+  burstSum = 0;
+  burstCount = 0;
   count = 0;
   measurementStartTime = xTaskGetTickCount();
 }
 
 void HeartRateTask::StopMeasurement() {
+  if (burstCount > 0U) {
+    const uint32_t avg = (burstSum + (burstCount / 2U)) / burstCount;
+    controller.SetLastBurstAvg(static_cast<uint8_t>(avg > 255U ? 255U : avg));
+  }
+  controller.SetStopped();
   heartRateSensor.Disable();
   ppg.Reset(true);
   vTaskDelay(pdMS_TO_TICKS(50));
@@ -441,6 +461,10 @@ void HeartRateTask::HandleSensorData() {
     }
     measurementSucceeded = true;
     valueCurrentlyShown = true;
+    if (bpm > 0 && bpm <= 255) {
+      burstSum += static_cast<uint32_t>(bpm);
+      ++burstCount;
+    }
     const float exactBpm = ppg.TrackedBpm();
     const uint16_t bpmTenth = (exactBpm > 0.0f) ? static_cast<uint16_t>(exactBpm * 10.0f + 0.5f) : static_cast<uint16_t>(bpm) * 10U;
     controller.Update(Controllers::HeartRateController::States::Running, bpm, bpmTenth);

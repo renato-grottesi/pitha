@@ -13,7 +13,7 @@ namespace Pinetime::Applications {
   namespace Screens {
     class Lucid : public Screen {
     public:
-      Lucid(Controllers::LucidController& lucidController, Controllers::MotorController& motorController);
+      Lucid(DisplayApp* app, Controllers::LucidController& lucidController, Controllers::MotorController& motorController);
       ~Lucid() override;
 
       void Refresh() override;
@@ -31,6 +31,7 @@ namespace Pinetime::Applications {
         RealityCheck,
         AwakeCheck,
         MorningSummary,
+        Conditions,
         Log,
       };
 
@@ -42,10 +43,12 @@ namespace Pinetime::Applications {
       void DrawRealityCheck(const lv_area_t* clipArea);
       void DrawAwakeCheck(const lv_area_t* clipArea);
       void DrawMorningSummary(const lv_area_t* clipArea);
+      void DrawConditions(const lv_area_t* clipArea);
       void DrawLog(const lv_area_t* clipArea);
 
       void HandleTap(lv_coord_t x, lv_coord_t y);
 
+      DisplayApp* app;
       Controllers::LucidController& lucid;
       Controllers::MotorController& motor;
 
@@ -55,6 +58,7 @@ namespace Pinetime::Applications {
       View currentView = View::Main;
       bool lastSleeping = false;
       uint16_t lastSleepMin = 0;
+      uint8_t selectedConditions = 0;
 
       std::array<Controllers::LucidController::NightRecord, 5> recentNights {};
       std::array<int8_t, 5> recentDvPct {};
@@ -68,7 +72,7 @@ namespace Pinetime::Applications {
     static constexpr const char* icon = Screens::Symbols::moon;
 
     static Screens::Screen* Create(AppControllers& controllers) {
-      return new Screens::Lucid(*controllers.lucidController, controllers.motorController);
+      return new Screens::Lucid(controllers.displayApp, *controllers.lucidController, controllers.motorController);
     }
 
     static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {

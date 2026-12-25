@@ -87,6 +87,7 @@ namespace Pinetime {
         int16_t triMaxY = 239;
 
         bool hasPrevBounds = false;
+        bool hasUnreadNotif = false;
         TickType_t lastStepTick = 0;
         bool isSleeping = false;
 
@@ -97,6 +98,7 @@ namespace Pinetime {
         Utility::DirtyValue<std::chrono::time_point<std::chrono::system_clock, std::chrono::minutes>> currentDateTime {};
 
         Controllers::DateTime& dateTimeController;
+        Controllers::NotificationManager& notificationManager;
         Controllers::Settings& settingsController;
 
         lv_task_t* taskRefresh;

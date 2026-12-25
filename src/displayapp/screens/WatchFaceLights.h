@@ -99,6 +99,7 @@ namespace Pinetime {
         std::array<DialTick, 60> dialTicks {};
         lv_area_t prevSecondArea {};
         bool hasPrevSecondArea = false;
+        uint8_t lastCenterRed5 = 0;
 
         lv_obj_t* bgObject;
 
@@ -124,6 +125,7 @@ namespace Pinetime {
         Utility::DirtyValue<std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds>> currentDateTime {};
 
         Controllers::DateTime& dateTimeController;
+        Controllers::NotificationManager& notificationManager;
 
         lv_task_t* taskRefresh;
       };

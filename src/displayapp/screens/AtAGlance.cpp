@@ -498,7 +498,7 @@ lv_design_res_t AtAGlance::OnDesign(const lv_area_t* clipArea, lv_design_mode_t 
     DrawFilledRect(kAreaHeart, clipArea, (pressedRegion == Region::Heart) ? kColorCardPressed : kColorCard, 12, 1, kColorCardBorder);
     DrawTextAt(14, 130, clipArea, &jetbrains_mono_bold_20, kColorRed, Symbols::heartBeat);
     DrawTextAt(40, 133, clipArea, &jetbrains_mono_14, kColorMuted, "HEART");
-    DrawTextAt(16, 163, clipArea, &jetbrains_mono_bold_20, kColorWhite, heartBuf);
+    DrawTextAt(16, 163, clipArea, &jetbrains_mono_bold_20, lastHrActive ? kColorRed : kColorMuted, heartBuf);
 
     const lv_coord_t hrW = MeasureTextWidth(heartBuf, &jetbrains_mono_bold_20);
     const lv_coord_t lineH20 = lv_font_get_line_height(&jetbrains_mono_bold_20);
@@ -744,16 +744,19 @@ void AtAGlance::UpdateStepsCard(bool force) {
 }
 
 void AtAGlance::UpdateHeartCard(bool force) {
-  const bool running = (heartRateController.State() != Controllers::HeartRateController::States::Stopped);
   const uint8_t hr = heartRateController.HeartRate();
-  if (!force && running == lastHrRunning && hr == lastHr) {
+  const uint8_t avg = heartRateController.LastBurstAvg();
+  const bool active = (heartRateController.State() == Controllers::HeartRateController::States::Running && hr > 0);
+  if (!force && active == lastHrActive && hr == lastHr && avg == lastHrAvg) {
     return;
   }
-  lastHrRunning = running;
+  lastHrActive = active;
   lastHr = hr;
+  lastHrAvg = avg;
 
-  if (running && hr > 0) {
-    std::snprintf(heartBuf, sizeof(heartBuf), "%u", static_cast<unsigned>(hr));
+  const uint8_t displayHr = active ? hr : avg;
+  if (displayHr > 0) {
+    std::snprintf(heartBuf, sizeof(heartBuf), "%u", static_cast<unsigned>(displayHr));
   } else {
     std::strncpy(heartBuf, "--", sizeof(heartBuf) - 1);
     heartBuf[sizeof(heartBuf) - 1] = '\0';

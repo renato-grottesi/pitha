@@ -38,6 +38,17 @@ namespace Pinetime {
         return keepRunningWhileSleeping.load(std::memory_order_acquire);
       }
 
+      void SetLastBurstAvg(uint8_t avg) {
+        lastBurstAvg.store(avg, std::memory_order_release);
+      }
+      uint8_t LastBurstAvg() const {
+        return lastBurstAvg.load(std::memory_order_acquire);
+      }
+      void SetStopped() {
+        state = States::Stopped;
+      }
+      void RefreshInterval();
+
       void SetSampleCallback(SampleCallback cb, void* ctx);
 
 #ifdef PINETIME_ENABLE_HR_CAL
@@ -75,6 +86,7 @@ namespace Pinetime {
       Applications::HeartRateTask* task = nullptr;
       States state = States::Stopped;
       uint8_t heartRate = 0;
+      std::atomic<uint8_t> lastBurstAvg {0};
       Pinetime::Controllers::HeartRateService* service = nullptr;
       std::atomic<bool> keepRunningWhileSleeping {false};
       std::atomic<SampleCallback> sampleCallback {nullptr};

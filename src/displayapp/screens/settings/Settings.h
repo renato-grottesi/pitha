@@ -44,12 +44,12 @@ namespace Pinetime {
 
         static constexpr std::array<List::Applications, entriesPerScreen * nScreens> entries {{
           {Symbols::shieldAlt, "Auto Away", Apps::SettingAutoAway},
+          {Symbols::bluetooth, "Bluetooth", Apps::SettingBluetooth},
           {Symbols::sun, "Display", Apps::SettingDisplay},
+          {Symbols::bell, "Alerts", Apps::SettingAlerts},
+
           {Symbols::home, "Watch face", Apps::SettingWatchFace},
           {Symbols::clock, "Units & Time", Apps::SettingUnitsTime},
-
-          {Symbols::bluetooth, "Bluetooth", Apps::SettingBluetooth},
-          {Symbols::bell, "Alerts", Apps::SettingAlerts},
           {Symbols::heartBeat, "Health", Apps::SettingHealth},
           {Symbols::info, "System", Apps::SettingSystem},
         }};

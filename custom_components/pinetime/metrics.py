@@ -22,7 +22,7 @@ BREATHE_HEADER_STRUCT = struct.Struct("<IHHHHHHIIIBBBB")  # 32 bytes
 BREATHE_RECORD_STRUCT = struct.Struct("<IIHHBBBBBBBBBBBB")  # 24 bytes
 LUCID_HEADER_STRUCT = struct.Struct("<IHBBBBBBHHHHBBBBIIIIIIBBBBBBHIIHHI")  # 72 bytes
 LUCID_HIST_HEADER_STRUCT = struct.Struct("<IHHHH")  # 12 bytes
-LUCID_NIGHT_STRUCT = struct.Struct("<IIHBBBBBBBBBBBBH")  # 24 bytes
+LUCID_NIGHT_STRUCT = struct.Struct("<IIHBBBBBBBBBBBBBB")  # 24 bytes (last 2B: conditions, reserved)
 
 BREATHE_MODE_NAMES: dict[int, str] = {
     0: "Resonance",
@@ -37,6 +37,22 @@ LUCID_OUTCOME_NAMES: dict[int, str] = {
     2: "DREAMT",
     3: "LUCID",
 }
+
+LUCID_CONDITION_BITS: tuple[tuple[int, str], ...] = (
+    (1 << 0, "refreshed"),
+    (1 << 1, "sleepy"),
+    (1 << 2, "tired"),
+    (1 << 3, "sick"),
+    (1 << 4, "drunk"),
+    (1 << 5, "heavy_exercise"),
+    (1 << 6, "late_work"),
+    (1 << 7, "stressed"),
+)
+
+
+def decode_lucid_conditions(mask: int) -> str:
+    """Decode an 8-bit sleep conditions mask to a comma-separated string."""
+    return ", ".join(name for bit, name in LUCID_CONDITION_BITS if mask & bit)
 
 
 def fnv1a_32(data: bytes) -> int:
@@ -228,6 +244,7 @@ def parse_lucid_hist_dat(data: bytes) -> list[dict[str, Any]] | None:
             pulse_ms_used,
             flags,
             sample_count,
+            conditions_mask,
             _rec_reserved,
         ) = LUCID_NIGHT_STRUCT.unpack_from(data, offset)
         if night_id == 0:
@@ -254,6 +271,8 @@ def parse_lucid_hist_dat(data: bytes) -> list[dict[str, Any]] | None:
                 "pulse_ms": pulse_ms_used,
                 "flags": flags,
                 "sample_count": sample_count,
+                "conditions_mask": conditions_mask,
+                "conditions": decode_lucid_conditions(conditions_mask),
             }
         )
 

@@ -29,6 +29,7 @@ namespace Pinetime::Controllers {
       RealityCheck,
       AwakeCheck,
       MorningSummary,
+      Conditions,
     };
 
     static constexpr uint8_t kMaxHistoryDays = 96;
@@ -102,7 +103,8 @@ namespace Pinetime::Controllers {
       uint8_t pulseMsUsed = kDefaultNightPulseMs;
       uint8_t flags = 0;
       uint8_t sampleCount = 0;
-      uint16_t reserved = 0;
+      uint8_t conditions = 0; // bit0=Refreshed,1=Sleepy,2=Tired,3=Sick,4=Drunk,5=HeavyEx,6=LateWork,7=Stressed
+      uint8_t reserved = 0;
     };
 
     struct TimelineSample {
@@ -143,6 +145,7 @@ namespace Pinetime::Controllers {
     void StartSleep(MotorController& motorController, bool canAccessFlash);
     void WakeUp(MotorController& motorController, bool canAccessFlash);
     void RecordOutcome(Outcome outcome, bool canAccessFlash);
+    void RecordConditions(uint8_t conditionsMask, bool canAccessFlash);
     void ConfirmRealityCheck(bool canAccessFlash);
     void DismissPrompt();
     void SnoozeAwakePrompt();
@@ -202,7 +205,7 @@ namespace Pinetime::Controllers {
     void SaveHeader();
     void WriteNightAndTimeline(const NightRecord& rec, uint16_t slot);
     void PruneOldNights(uint32_t todayDay);
-    void UpdateOutcomeInHistory(uint32_t nightId, uint16_t slot, Outcome outcome);
+    void UpdateOutcomeInHistory(uint32_t nightId, uint16_t slot, Outcome outcome, int16_t conditions = -1);
 
     void EnsureDayRollover(uint32_t todayDay);
     void ScheduleNextTick(uint32_t delayMs);

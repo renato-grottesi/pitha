@@ -40,6 +40,7 @@ namespace Pinetime {
 
         Utility::DirtyValue<Controllers::HeartRateController::States> lastState {};
         Utility::DirtyValue<uint8_t> lastHr {};
+        Utility::DirtyValue<uint8_t> lastAvg {};
 
         lv_task_t* taskRefresh;
       };

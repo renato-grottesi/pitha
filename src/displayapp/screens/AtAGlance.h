@@ -126,7 +126,8 @@ namespace Pinetime {
         bool stepsGoalMet = false;
 
         uint8_t lastHr = 255;
-        bool lastHrRunning = false;
+        uint8_t lastHrAvg = 255;
+        bool lastHrActive = false;
 
         uint32_t lastHaTempsVer = 0;
         uint32_t lastHaThermVer = 0;

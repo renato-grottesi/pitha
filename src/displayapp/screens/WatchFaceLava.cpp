@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <lvgl/lvgl.h>
+#include "components/ble/NotificationManager.h"
 #include "components/fs/FS.h"
 #include "components/settings/Settings.h"
 
@@ -47,6 +48,10 @@ namespace {
 
   constexpr uint16_t kColorBgRaw = PackRgb565(0x05, 0x05, 0x08);
   constexpr uint16_t kColorWhiteRaw = PackRgb565(0xF8, 0xF8, 0xFA);
+  constexpr uint8_t kRedDigitR = 0xF8;
+  constexpr uint8_t kRedDigitG = 0x1E;
+  constexpr uint8_t kRedDigitB = 0x26;
+  constexpr uint16_t kColorRedRaw = PackRgb565(kRedDigitR, kRedDigitG, kRedDigitB);
 
   __attribute__((always_inline)) inline lv_color_t RawToLvColor(uint16_t raw) {
     lv_color_t c;
@@ -74,12 +79,20 @@ namespace {
     return PackRgb565(r8, g8, b8);
   }
 
-  __attribute__((always_inline)) inline uint16_t BlendPixelRaw(float d, float bubMix, uint8_t rCol, uint8_t gCol, uint8_t bCol) {
+  __attribute__((always_inline)) inline uint16_t BlendPixelRaw(float d,
+                                                               float bubMix,
+                                                               uint8_t rCol,
+                                                               uint8_t gCol,
+                                                               uint8_t bCol,
+                                                               uint8_t dR = 0xF8,
+                                                               uint8_t dG = 0xF8,
+                                                               uint8_t dB = 0xFA,
+                                                               uint16_t dRaw = kColorWhiteRaw) {
     if (d >= 0.5f) {
       return kColorBgRaw;
     }
     if (d <= -0.5f && bubMix <= 0.08f) {
-      return kColorWhiteRaw;
+      return dRaw;
     }
     int32_t cov = (d <= -0.5f) ? 256 : static_cast<int32_t>((0.5f - d) * 256.0f);
     if (cov < 0) {
@@ -88,9 +101,10 @@ namespace {
       cov = 256;
     }
     if (bubMix <= 0.08f) {
-      const uint8_t r8 = static_cast<uint8_t>(5 + ((243 * cov) >> 8));
-      const uint8_t b8 = static_cast<uint8_t>(8 + ((242 * cov) >> 8));
-      return PackRgb565(r8, r8, b8);
+      const uint8_t r8 = static_cast<uint8_t>(5 + (((static_cast<int32_t>(dR) - 5) * cov) >> 8));
+      const uint8_t g8 = static_cast<uint8_t>(5 + (((static_cast<int32_t>(dG) - 5) * cov) >> 8));
+      const uint8_t b8 = static_cast<uint8_t>(8 + (((static_cast<int32_t>(dB) - 8) * cov) >> 8));
+      return PackRgb565(r8, g8, b8);
     }
     int32_t fgR = rCol;
     int32_t fgG = gCol;
@@ -103,9 +117,9 @@ namespace {
         t = 256;
       }
       const int32_t mixT = (t * t * (768 - 2 * t)) >> 16;
-      fgR = 248 + (((static_cast<int32_t>(rCol) - 248) * mixT) >> 8);
-      fgG = 248 + (((static_cast<int32_t>(gCol) - 248) * mixT) >> 8);
-      fgB = 250 + (((static_cast<int32_t>(bCol) - 250) * mixT) >> 8);
+      fgR = dR + (((static_cast<int32_t>(rCol) - dR) * mixT) >> 8);
+      fgG = dG + (((static_cast<int32_t>(gCol) - dG) * mixT) >> 8);
+      fgB = dB + (((static_cast<int32_t>(bCol) - dB) * mixT) >> 8);
     }
     const uint8_t r8 = static_cast<uint8_t>(5 + (((fgR - 5) * cov) >> 8));
     const uint8_t g8 = static_cast<uint8_t>(5 + (((fgG - 5) * cov) >> 8));
@@ -413,13 +427,14 @@ __attribute__((optimize("Os"))) WatchFaceLava::WatchFaceLava(Controllers::DateTi
                              Controllers::Timer& /*timerController*/,
                              Controllers::StopWatchController& /*stopWatchController*/,
                              Controllers::PomodoroController& /*pomodoroController*/,
-                             Controllers::NotificationManager& /*notificationManager*/,
+                             Controllers::NotificationManager& notificationManager,
                              Controllers::Settings& settingsController,
                              Controllers::HeartRateController& /*heartRateController*/,
                              Controllers::MotionController& /*motionController*/,
                              Controllers::SimpleWeatherService& weatherService,
                              Controllers::FS& filesystem)
   : dateTimeController {dateTimeController},
+    notificationManager {notificationManager},
     settingsController {settingsController},
     weatherService {weatherService},
     filesystem {filesystem} {
@@ -1199,13 +1214,18 @@ void WatchFaceLava::DrawFrame(lv_obj_t* obj, const lv_area_t* clipArea) {
 
         const bool blobInactive = (chunkBlobMask == 0u) || (bMin >= kGooK + 1.0f) || (bMin - dMax >= kGooK + 1.0f);
         const bool digInactive = (chunkDigMask == 0u) || (dMin - bMax >= kGooK + 1.0f);
+        const bool isM2Tile = hasUnreadNotif && ((chunkDigMask & 8u) != 0u) && (((chunkDigMask & 7u) == 0u) || (xb >= 120 && yb >= 120));
+        const uint8_t digR = isM2Tile ? kRedDigitR : 0xF8;
+        const uint8_t digG = isM2Tile ? kRedDigitG : 0xF8;
+        const uint8_t digB = isM2Tile ? kRedDigitB : 0xFA;
+        const uint16_t digRaw = isM2Tile ? kColorRedRaw : kColorWhiteRaw;
 
         // 1. Pure digit tile (2x2 bilinear SDF -> 1x1 AA)
         if (blobInactive) {
           if (dMin >= 0.75f) {
             FillTileSolid(dispBuf, dispArea, dispW, x0, y0, x1, y1, kColorBgRaw);
           } else if (dMax <= -0.75f) {
-            FillTileSolid(dispBuf, dispArea, dispW, x0, y0, x1, y1, kColorWhiteRaw);
+            FillTileSolid(dispBuf, dispArea, dispW, x0, y0, x1, y1, digRaw);
           } else {
             for (int32_t y = y0; y <= y1; ++y) {
               const int32_t sy = (y - yb) >> 1; // 0 or 1
@@ -1218,7 +1238,7 @@ void WatchFaceLava::DrawFrame(lv_obj_t* obj, const lv_area_t* clipArea) {
                 const float u = static_cast<float>((x - xb) & 1) * 0.5f;
                 const float d0 = dA[di + sx] + (dA[di + sx + 1] - dA[di + sx]) * u;
                 const float d1 = dB[di + sx] + (dB[di + sx + 1] - dB[di + sx]) * u;
-                *p++ = RawToLvColor(ShadeSolidRaw(d0 + (d1 - d0) * v, 0xF8, 0xF8, 0xFA, kColorWhiteRaw));
+                *p++ = RawToLvColor(ShadeSolidRaw(d0 + (d1 - d0) * v, digR, digG, digB, digRaw));
               }
             }
           }
@@ -1310,7 +1330,7 @@ void WatchFaceLava::DrawFrame(lv_obj_t* obj, const lv_area_t* clipArea) {
             const uint8_t cr8 = static_cast<uint8_t>(rl + (rr - rl) * ub);
             const uint8_t cg8 = static_cast<uint8_t>(gl + (gr - gl) * ub);
             const uint8_t cb8 = static_cast<uint8_t>(cl + (cr - cl) * ub);
-            *p++ = RawToLvColor(BlendPixelRaw(d, bubMix, cr8, cg8, cb8));
+            *p++ = RawToLvColor(BlendPixelRaw(d, bubMix, cr8, cg8, cb8, digR, digG, digB, digRaw));
           }
         }
       }
@@ -1389,6 +1409,17 @@ void WatchFaceLava::Refresh() {
   }
 #endif
   UpdateTimeDigits(!isSleeping);
+
+  const bool unread = notificationManager.AreNewNotificationsAvailable();
+  if (unread != hasUnreadNotif) {
+    hasUnreadNotif = unread;
+    if (!isSleeping) {
+      const float cx = kDigitCenters[3][0];
+      const float cy = kDigitCenters[3][1];
+      const lv_area_t m2Area = MakeClampedArea(cx - 46.0f, cy - 62.0f, cx + 46.0f, cy + 62.0f);
+      lv_obj_invalidate_area(bgObject, &m2Area);
+    }
+  }
 
   if (!isSleeping) {
     const TickType_t now = xTaskGetTickCount();

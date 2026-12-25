@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <limits>
 #include <lvgl/lvgl.h>
+#include "components/ble/NotificationManager.h"
 
 using namespace Pinetime::Applications::Screens;
 
@@ -160,12 +161,13 @@ __attribute__((optimize("Os"))) WatchFaceLights::WatchFaceLights(Controllers::Da
                                  Controllers::Timer& /*timerController*/,
                                  Controllers::StopWatchController& /*stopWatchController*/,
                                  Controllers::PomodoroController& /*pomodoroController*/,
-                                 Controllers::NotificationManager& /*notificationManager*/,
+                                 Controllers::NotificationManager& notificationManager,
                                  Controllers::Settings& /*settingsController*/,
                                  Controllers::HeartRateController& /*heartRateController*/,
                                  Controllers::MotionController& /*motionController*/,
                                  Controllers::SimpleWeatherService& /*weatherService*/)
-  : dateTimeController {dateTimeController} {
+  : dateTimeController {dateTimeController},
+    notificationManager {notificationManager} {
 
   for (int i = 0; i < 60; ++i) {
     const int16_t angle = static_cast<int16_t>(i * 6);
@@ -582,5 +584,19 @@ void WatchFaceLights::Refresh() {
   currentDateTime = std::chrono::time_point_cast<std::chrono::seconds>(dateTimeController.CurrentDateTime());
   if (currentDateTime.IsUpdated()) {
     UpdateClock();
+  }
+
+  uint8_t targetRed = 0;
+  if (notificationManager.AreNewNotificationsAvailable()) {
+    constexpr uint32_t kPeriodTicks = 2u * configTICK_RATE_HZ;
+    constexpr uint32_t kHalfTicks = configTICK_RATE_HZ;
+    const uint32_t phase = static_cast<uint32_t>(xTaskGetTickCount()) % kPeriodTicks;
+    const uint32_t tri = (phase < kHalfTicks) ? ((phase * 255u) / kHalfTicks) : (((kPeriodTicks - phase) * 255u) / kHalfTicks);
+    targetRed = static_cast<uint8_t>((tri * tri * (768u - 2u * tri)) >> 16);
+  }
+  const uint8_t targetRed5 = static_cast<uint8_t>(targetRed >> 3);
+  if (targetRed5 != lastCenterRed5) {
+    lastCenterRed5 = targetRed5;
+    lv_obj_set_style_local_bg_color(centerDot, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_MAKE(targetRed, 0x00, 0x00));
   }
 }

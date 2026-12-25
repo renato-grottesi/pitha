@@ -922,7 +922,7 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
       currentScreen = std::make_unique<Screens::SettingAlerts>(settingsController, motorController);
       break;
     case Apps::SettingHealth:
-      currentScreen = std::make_unique<Screens::SettingHealth>(settingsController, motorController);
+      currentScreen = std::make_unique<Screens::SettingHealth>(settingsController, heartRateController, motorController);
       break;
     case Apps::AtAGlance:
       currentScreen = std::make_unique<Screens::AtAGlance>(this,

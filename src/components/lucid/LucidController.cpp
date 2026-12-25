@@ -260,7 +260,7 @@ void LucidController::WriteNightAndTimeline(const NightRecord& rec, uint16_t slo
   pendingSaveFlags &= static_cast<uint8_t>(~kSaveNight);
 }
 
-void LucidController::UpdateOutcomeInHistory(uint32_t nightId, uint16_t slot, Outcome outcome) {
+void LucidController::UpdateOutcomeInHistory(uint32_t nightId, uint16_t slot, Outcome outcome, int16_t conditions) {
   lfs_file_t hf;
   if (filesystem.FileOpen(&hf, kHistPath, LFS_O_RDWR) != LFS_ERR_OK) {
     return;
@@ -270,8 +270,12 @@ void LucidController::UpdateOutcomeInHistory(uint32_t nightId, uint16_t slot, Ou
   filesystem.FileSeek(&hf, offset);
   const int n = filesystem.FileRead(&hf, reinterpret_cast<uint8_t*>(&rec), sizeof(rec));
   if (n == static_cast<int>(sizeof(rec)) && rec.nightId == nightId) {
-    rec.outcome = static_cast<uint8_t>(outcome);
-    rec.pulseMsUsed = header.nightPulseMs;
+    if (conditions >= 0) {
+      rec.conditions = static_cast<uint8_t>(conditions);
+    } else {
+      rec.outcome = static_cast<uint8_t>(outcome);
+      rec.pulseMsUsed = header.nightPulseMs;
+    }
     filesystem.FileSeek(&hf, offset);
     filesystem.FileWrite(&hf, reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
   }
@@ -838,11 +842,20 @@ void LucidController::RecordOutcome(Outcome outcome, bool canAccessFlash) {
   } else if (outcome == Outcome::Lucid) {
     header.totalLucid++;
   }
+  pendingPrompt = Prompt::Conditions;
+  pendingSaveFlags |= kSaveHeader;
+  if (canAccessFlash) {
+    UpdateOutcomeInHistory(header.lastSavedNightId, header.lastSavedSlot, outcome, -1);
+    SaveHeader();
+  }
+}
+
+void LucidController::RecordConditions(uint8_t conditionsMask, bool canAccessFlash) {
   header.pendingOutcome = 0;
   pendingPrompt = Prompt::None;
   pendingSaveFlags |= kSaveHeader;
   if (canAccessFlash) {
-    UpdateOutcomeInHistory(header.lastSavedNightId, header.lastSavedSlot, outcome);
+    UpdateOutcomeInHistory(header.lastSavedNightId, header.lastSavedSlot, Outcome::None, conditionsMask);
     SaveHeader();
   }
   if (header.isSleeping == 0 && header.dayEnabled != 0 && nextDayCueTick == 0) {

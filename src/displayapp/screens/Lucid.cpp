@@ -1,4 +1,5 @@
 #include "displayapp/screens/Lucid.h"
+#include "displayapp/DisplayApp.h"
 #include "displayapp/screens/GameMenu.h"
 #include "components/motor/MotorController.h"
 
@@ -53,6 +54,25 @@ namespace {
   constexpr lv_area_t kAreaOutWoke = {12, 194, 116, 232};
   constexpr lv_area_t kAreaOutNone = {124, 194, 228, 232};
 
+  // Morning conditions 4x2 toggle pills + DONE
+  constexpr const char* kConditionNames[8] = {
+    "Refreshed",
+    "Sleepy",
+    "Tired",
+    "Sick",
+    "Drunk",
+    "Heavy Ex.",
+    "Late Work",
+    "Stressed",
+  };
+  constexpr lv_area_t kAreaCondDone = {12, 200, 228, 234};
+
+  lv_area_t ConditionArea(uint8_t idx) {
+    const lv_coord_t x1 = static_cast<lv_coord_t>((idx & 1U) == 0U ? 10 : 124);
+    const lv_coord_t y1 = static_cast<lv_coord_t>(48 + (idx / 2U) * 37);
+    return {x1, y1, static_cast<lv_coord_t>(x1 + 106), static_cast<lv_coord_t>(y1 + 31)};
+  }
+
   // Logs table columns: DATE | LEN | CUE | STAT | AVG | DV%
   struct TableCol {
     lv_coord_t x1;
@@ -95,8 +115,8 @@ namespace {
   }
 }
 
-Lucid::Lucid(Controllers::LucidController& lucidController, Controllers::MotorController& motorController)
-  : lucid {lucidController}, motor {motorController} {
+Lucid::Lucid(DisplayApp* app, Controllers::LucidController& lucidController, Controllers::MotorController& motorController)
+  : app {app}, lucid {lucidController}, motor {motorController} {
   canvasObj = lv_obj_create(lv_scr_act(), nullptr);
   lv_obj_set_pos(canvasObj, 0, 0);
   lv_obj_set_size(canvasObj, 240, 240);
@@ -128,6 +148,9 @@ void Lucid::SyncFromPrompt() {
       break;
     case Controllers::LucidController::Prompt::MorningSummary:
       SetView(View::MorningSummary);
+      break;
+    case Controllers::LucidController::Prompt::Conditions:
+      SetView(View::Conditions);
       break;
     default:
       SetView(View::Main);
@@ -161,6 +184,12 @@ void Lucid::Refresh() {
 }
 
 bool Lucid::OnButtonPushed() {
+  if (currentView == View::Conditions) {
+    lucid.RecordConditions(selectedConditions, true);
+    app->StartApp(Apps::Clock, DisplayApp::FullRefreshDirections::Down);
+    running = false;
+    return true;
+  }
   if (currentView == View::Log || currentView == View::Checks) {
     SetView(View::Main);
     return true;
@@ -248,22 +277,44 @@ void Lucid::HandleTap(lv_coord_t x, lv_coord_t y) {
       if (PointInArea(kAreaOutLucid, x, y)) {
         motor.RunUiHaptic(22);
         lucid.RecordOutcome(Outcome::Lucid, true);
-        SetView(View::Main);
+        selectedConditions = 0;
+        SetView(View::Conditions);
       } else if (PointInArea(kAreaOutDreamt, x, y)) {
         motor.RunUiHaptic(16);
         lucid.RecordOutcome(Outcome::Dreamt, true);
-        SetView(View::Main);
+        selectedConditions = 0;
+        SetView(View::Conditions);
       } else if (PointInArea(kAreaOutWoke, x, y)) {
         motor.RunUiHaptic(12);
         lucid.RecordOutcome(Outcome::Woke, true);
-        SetView(View::Main);
+        selectedConditions = 0;
+        SetView(View::Conditions);
       } else if (PointInArea(kAreaOutNone, x, y)) {
         motor.RunUiHaptic(12);
         lucid.RecordOutcome(Outcome::None, true);
-        SetView(View::Main);
+        selectedConditions = 0;
+        SetView(View::Conditions);
       }
       break;
     }
+
+    case View::Conditions:
+      if (PointInArea(kAreaCondDone, x, y)) {
+        motor.RunUiHaptic(18);
+        lucid.RecordConditions(selectedConditions, true);
+        app->StartApp(Apps::Clock, DisplayApp::FullRefreshDirections::Down);
+        running = false;
+        return;
+      }
+      for (uint8_t i = 0; i < 8; ++i) {
+        if (PointInArea(ConditionArea(i), x, y)) {
+          selectedConditions ^= static_cast<uint8_t>(1U << i);
+          motor.RunUiHaptic(10);
+          lv_obj_invalidate(canvasObj);
+          return;
+        }
+      }
+      break;
 
     case View::Log:
       if (PointInArea(kAreaSubBack, x, y)) {
@@ -299,6 +350,9 @@ lv_design_res_t Lucid::OnDesign(const lv_area_t* clipArea, lv_design_mode_t mode
       break;
     case View::MorningSummary:
       DrawMorningSummary(clipArea);
+      break;
+    case View::Conditions:
+      DrawConditions(clipArea);
       break;
     case View::Log:
       DrawLog(clipArea);
@@ -459,6 +513,23 @@ void Lucid::DrawMorningSummary(const lv_area_t* clipArea) {
 
   DrawFilledRect(kAreaOutNone, clipArea, kColorPanel, 9, 1, kColorBorder);
   DrawTextCenter(kAreaOutNone, clipArea, &jetbrains_mono_14, kColorMuted, "NONE");
+}
+
+void Lucid::DrawConditions(const lv_area_t* clipArea) {
+  DrawTextCenter({8, 6, 232, 28}, clipArea, &jetbrains_mono_bold_20, kColorWhite, "CONDITIONS");
+  DrawTextCenter({8, 29, 232, 45}, clipArea, &jetbrains_mono_14, kColorMuted, "Pick all that apply");
+
+  for (uint8_t i = 0; i < 8; ++i) {
+    const lv_area_t a = ConditionArea(i);
+    const bool on = (selectedConditions & (1U << i)) != 0U;
+    const lv_color_t accent = (i == 0) ? kColorGreen : ((i == 5) ? kColorCyan : ((i == 6) ? kColorIndigo : kColorAmber));
+    const lv_color_t bg = (i == 0) ? kColorGreenBg : ((i == 6) ? kColorIndigoBg : ((i == 5) ? LV_COLOR_MAKE(0x12, 0x2A, 0x38) : kColorAmberBg));
+    DrawFilledRect(a, clipArea, on ? bg : kColorPanel, 8, on ? 2 : 1, on ? accent : kColorBorder);
+    DrawTextCenter(a, clipArea, &jetbrains_mono_14, on ? accent : kColorWhite, kConditionNames[i]);
+  }
+
+  DrawFilledRect(kAreaCondDone, clipArea, kColorGreenBg, 10, 2, kColorGreen);
+  DrawTextCenter(kAreaCondDone, clipArea, &jetbrains_mono_bold_20, kColorGreen, "DONE");
 }
 
 void Lucid::DrawLog(const lv_area_t* clipArea) {

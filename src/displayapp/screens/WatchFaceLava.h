@@ -143,12 +143,14 @@ namespace Pinetime {
         bool needFullInvalidate = false;
 
         bool isSleeping = false;
+        bool hasUnreadNotif = false;
 
         lv_obj_t* bgObject;
 
         Utility::DirtyValue<std::chrono::time_point<std::chrono::system_clock, std::chrono::minutes>> currentDateTime {};
 
         Controllers::DateTime& dateTimeController;
+        Controllers::NotificationManager& notificationManager;
         Controllers::Settings& settingsController;
         Controllers::SimpleWeatherService& weatherService;
         Controllers::FS& filesystem;

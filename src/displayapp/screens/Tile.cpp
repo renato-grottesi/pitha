@@ -14,6 +14,73 @@ namespace {
       screen->OnButtonEvent(obj);
     }
   }
+
+  lv_design_res_t PacIconDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    if (mode != LV_DESIGN_DRAW_MAIN) {
+      return LV_DESIGN_RES_OK;
+    }
+    const lv_coord_t cx = static_cast<lv_coord_t>((obj->coords.x1 + obj->coords.x2) / 2);
+    const lv_coord_t cy = static_cast<lv_coord_t>((obj->coords.y1 + obj->coords.y2) / 2);
+    constexpr lv_coord_t r = 9; // matches 20px white FontAwesome icons
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_color = LV_COLOR_WHITE;
+    dsc.bg_opa = LV_OPA_COVER;
+    dsc.radius = LV_RADIUS_CIRCLE;
+    const lv_area_t body {static_cast<lv_coord_t>(cx - r),
+                          static_cast<lv_coord_t>(cy - r),
+                          static_cast<lv_coord_t>(cx + r),
+                          static_cast<lv_coord_t>(cy + r)};
+    lv_draw_rect(&body, clipArea, &dsc);
+
+    // Mouth wedge (matches Bento tile surface)
+    dsc.bg_color = BentoUi::kSurface;
+    dsc.radius = 0;
+    const lv_point_t mouth[3] = {
+      {cx, cy},
+      {static_cast<lv_coord_t>(cx + r + 2), static_cast<lv_coord_t>(cy - 6)},
+      {static_cast<lv_coord_t>(cx + r + 2), static_cast<lv_coord_t>(cy + 6)},
+    };
+    lv_draw_triangle(mouth, clipArea, &dsc);
+
+    // Eye
+    dsc.radius = LV_RADIUS_CIRCLE;
+    const lv_area_t eye {static_cast<lv_coord_t>(cx - 1),
+                         static_cast<lv_coord_t>(cy - 6),
+                         static_cast<lv_coord_t>(cx + 2),
+                         static_cast<lv_coord_t>(cy - 3)};
+    lv_draw_rect(&eye, clipArea, &dsc);
+    return LV_DESIGN_RES_OK;
+  }
+
+  lv_design_res_t DinoIconDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    if (mode != LV_DESIGN_DRAW_MAIN) {
+      return LV_DESIGN_RES_OK;
+    }
+    static constexpr uint16_t kIconRows[12] = {
+      0x3E, 0x7F, 0x6F, 0x7F, 0x7C, 0x7F, 0x8F4, 0xDF8, 0xFF0, 0x7E0, 0x3C0, 0x360,
+    };
+    const lv_coord_t ox = static_cast<lv_coord_t>((obj->coords.x1 + obj->coords.x2) / 2 - 12);
+    const lv_coord_t oy = static_cast<lv_coord_t>((obj->coords.y1 + obj->coords.y2) / 2 - 12);
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_color = LV_COLOR_WHITE;
+    dsc.bg_opa = LV_OPA_COVER;
+    for (int r = 0; r < 12; ++r) {
+      for (int c = 0; c < 12; ++c) {
+        if ((kIconRows[r] & (1U << (11 - c))) != 0U) {
+          const lv_area_t px {static_cast<lv_coord_t>(ox + c * 2),
+                              static_cast<lv_coord_t>(oy + r * 2),
+                              static_cast<lv_coord_t>(ox + c * 2 + 1),
+                              static_cast<lv_coord_t>(oy + r * 2 + 1)};
+          lv_draw_rect(&px, clipArea, &dsc);
+        }
+      }
+    }
+    return LV_DESIGN_RES_OK;
+  }
 }
 
 Tile::Tile(uint8_t screenID,
@@ -56,8 +123,17 @@ Tile::Tile(uint8_t screenID,
     const lv_color_t border = valid ? BentoUi::kBorder : BentoUi::kBarBorder;
 
     if (valid) {
-      tileBtns[i] = BentoUi::MakeLabeledButton(
-        lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1, applications[i].icon, LV_COLOR_WHITE, &jetbrains_mono_bold_20, this, TileBtnEventCb);
+      if (applications[i].application == Apps::PacRing || applications[i].application == Apps::Dino) {
+        tileBtns[i] = BentoUi::MakeButton(lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1, this, TileBtnEventCb);
+        lv_obj_t* ico = lv_obj_create(tileBtns[i], nullptr);
+        lv_obj_set_size(ico, 32, 32);
+        lv_obj_align(ico, tileBtns[i], LV_ALIGN_CENTER, 0, 0);
+        lv_obj_set_click(ico, false);
+        lv_obj_set_design_cb(ico, (applications[i].application == Apps::PacRing) ? PacIconDesignCb : DinoIconDesignCb);
+      } else {
+        tileBtns[i] = BentoUi::MakeLabeledButton(
+          lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1, applications[i].icon, LV_COLOR_WHITE, &jetbrains_mono_bold_20, this, TileBtnEventCb);
+      }
     } else {
       tileBtns[i] = BentoUi::MakeCard(lv_scr_act(), x, y, kTileW, kTileH, 16, bg, border, 1);
       if (applications[i].application != Apps::None && applications[i].icon != nullptr) {

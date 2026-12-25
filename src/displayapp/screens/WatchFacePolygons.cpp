@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <lvgl/lvgl.h>
+#include "components/ble/NotificationManager.h"
 #include "components/settings/Settings.h"
 
 using namespace Pinetime::Applications::Screens;
@@ -234,12 +235,13 @@ __attribute__((optimize("Os"))) WatchFacePolygons::WatchFacePolygons(Controllers
                                      Controllers::Timer& /*timerController*/,
                                      Controllers::StopWatchController& /*stopWatchController*/,
                                      Controllers::PomodoroController& /*pomodoroController*/,
-                                     Controllers::NotificationManager& /*notificationManager*/,
+                                     Controllers::NotificationManager& notificationManager,
                                      Controllers::Settings& settingsController,
                                      Controllers::HeartRateController& /*heartRateController*/,
                                      Controllers::MotionController& /*motionController*/,
                                      Controllers::SimpleWeatherService& /*weatherService*/)
   : dateTimeController {dateTimeController},
+    notificationManager {notificationManager},
     settingsController {settingsController} {
 
   bgObject = lv_obj_create(lv_scr_act(), nullptr);
@@ -398,6 +400,7 @@ void WatchFacePolygons::DrawColorSplit(lv_obj_t* obj, const lv_area_t* clipArea)
   const int32_t dispW = lv_area_get_width(dispArea);
   const int32_t xStart = drawArea.x1;
   const int32_t xEndExcl = drawArea.x2 + 1;
+  const bool redMode = hasUnreadNotif;
 
   for (int32_t y = drawArea.y1; y <= drawArea.y2; ++y) {
     lv_color_t* row = dispBuf + (y - dispArea->y1) * dispW + (xStart - dispArea->x1);
@@ -453,8 +456,8 @@ void WatchFacePolygons::DrawColorSplit(lv_obj_t* obj, const lv_area_t* clipArea)
     for (int i = 0; i < nEv; ++i) {
       const int32_t nextX = evs[i].x;
       if (nextX > x) {
-        const lv_color_t bg = bgPalette[state];
-        const lv_color_t dg = digitPalette[state];
+        const lv_color_t bg = (redMode && state != 0U) ? colorRed : bgPalette[state];
+        const lv_color_t dg = (redMode && state != 0U) ? colorBrightGreen : digitPalette[state];
         lv_color_t* const stop = row + (nextX - x);
         for (; row < stop; ++row) {
           *row = (row->full != 0) ? dg : bg;
@@ -464,8 +467,8 @@ void WatchFacePolygons::DrawColorSplit(lv_obj_t* obj, const lv_area_t* clipArea)
       state ^= evs[i].bit;
     }
     if (x < xEndExcl) {
-      const lv_color_t bg = bgPalette[state];
-      const lv_color_t dg = digitPalette[state];
+      const lv_color_t bg = (redMode && state != 0U) ? colorRed : bgPalette[state];
+      const lv_color_t dg = (redMode && state != 0U) ? colorBrightGreen : digitPalette[state];
       lv_color_t* const stop = row + (xEndExcl - x);
       for (; row < stop; ++row) {
         *row = (row->full != 0) ? dg : bg;
@@ -475,6 +478,12 @@ void WatchFacePolygons::DrawColorSplit(lv_obj_t* obj, const lv_area_t* clipArea)
 }
 
 void WatchFacePolygons::Refresh() {
+  const bool unread = notificationManager.AreNewNotificationsAvailable();
+  if (unread != hasUnreadNotif) {
+    hasUnreadNotif = unread;
+    lv_obj_invalidate(bgObject);
+  }
+
   if (!isSleeping) {
     const TickType_t now = xTaskGetTickCount();
     uint32_t dtMs = static_cast<uint32_t>((static_cast<uint64_t>(now - lastStepTick) * 1000u) / configTICK_RATE_HZ);
