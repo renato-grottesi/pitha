@@ -30,6 +30,7 @@ namespace Pinetime {
     class LucidController;
     class HomeAssistantService;
     class CalendarController;
+    class PetController;
   }
 
   namespace System {
@@ -61,6 +62,7 @@ namespace Pinetime {
       Pinetime::Components::LittleVgl& lvgl;
       Pinetime::Controllers::HomeAssistantService* haService;
       Pinetime::Controllers::CalendarController* calendarController;
+      Pinetime::Controllers::PetController& petController;
     };
   }
 }

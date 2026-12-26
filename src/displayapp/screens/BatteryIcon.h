@@ -19,8 +19,10 @@ namespace Pinetime {
         static lv_color_t ColorFromPercentage(int batteryPercent);
 
       private:
-        lv_obj_t* batteryImg;
-        lv_obj_t* batteryJuice;
+        lv_obj_t* batteryImg = nullptr;
+        lv_obj_t* batteryTip = nullptr;
+        lv_obj_t* batteryBody = nullptr;
+        lv_obj_t* batteryJuice = nullptr;
         bool colorOnLowBattery = false;
       };
     }

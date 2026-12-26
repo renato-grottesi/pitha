@@ -43,30 +43,15 @@ Metronome::Metronome(Controllers::MotorController& motorController, System::Syst
   lv_obj_set_height(bpmTap, 80);
   lv_obj_align(bpmTap, bpmValue, LV_ALIGN_IN_TOP_MID, 0, 0);
 
-  bpbDropdown = lv_dropdown_create(lv_scr_act(), nullptr);
-  bpbDropdown->user_data = this;
-  lv_obj_set_event_cb(bpbDropdown, eventHandler);
-  lv_dropdown_set_options(bpbDropdown, "3\n4\n5\n6\n7");
-  lv_dropdown_set_selected(bpbDropdown, (bpb >= 3 && bpb <= 7) ? (bpb - 3) : 1);
-  lv_dropdown_set_show_selected(bpbDropdown, false);
-  lv_dropdown_set_text(bpbDropdown, "");
-  BentoUi::StyleButton(bpbDropdown, BentoUi::kSurface, BentoUi::kBorder, 1, 12);
-  lv_obj_set_style_local_pad_top(bpbDropdown, LV_DROPDOWN_PART_MAIN, LV_STATE_DEFAULT, 12);
-  lv_obj_set_style_local_pad_bottom(bpbDropdown, LV_DROPDOWN_PART_MAIN, LV_STATE_DEFAULT, 12);
-  lv_obj_set_pos(bpbDropdown, 4, 188);
-  lv_obj_set_size(bpbDropdown, 112, 48);
-
-  currentBpbText = BentoUi::MakeLabel(bpbDropdown, "", LV_COLOR_WHITE, nullptr, false);
+  bpbBtn = BentoUi::MakeLabeledButton(
+    lv_scr_act(), 4, 188, 112, 48, 12, BentoUi::kSurface, BentoUi::kBorder, 1, "4 bpb", LV_COLOR_WHITE, &jetbrains_mono_bold_20, this, eventHandler);
+  currentBpbText = lv_obj_get_child(bpbBtn, nullptr);
   lv_label_set_text_fmt(currentBpbText, "%d bpb", bpb);
-  lv_obj_align(currentBpbText, bpbDropdown, LV_ALIGN_CENTER, 0, 0);
+  lv_obj_align(currentBpbText, bpbBtn, LV_ALIGN_CENTER, 0, 0);
 
   playPause = BentoUi::MakeLabeledButton(
     lv_scr_act(), 124, 188, 112, 48, 12, BentoUi::kGreenBg, BentoUi::kGreen, 1, Symbols::play, BentoUi::kGreen, &jetbrains_mono_bold_20, this, eventHandler);
   lblPlayPause = lv_obj_get_child(playPause, nullptr);
-  // Match bpbDropdown height exactly to playPause after dropdown computes its font height
-  lv_obj_set_height(bpbDropdown, lv_obj_get_height(playPause));
-  lv_obj_align(bpbDropdown, lv_scr_act(), LV_ALIGN_IN_BOTTOM_LEFT, 4, -4);
-  lv_obj_align(currentBpbText, bpbDropdown, LV_ALIGN_CENTER, 0, 0);
 
   taskRefresh = lv_task_create(RefreshTaskCallback, LV_DISP_DEF_REFR_PERIOD, LV_TASK_PRIO_MID, this);
 }
@@ -97,10 +82,6 @@ void Metronome::OnEvent(lv_obj_t* obj, lv_event_t event) {
       if (obj == bpmArc) {
         bpm = lv_arc_get_value(bpmArc);
         lv_label_set_text_fmt(bpmValue, "%03d", bpm);
-      } else if (obj == bpbDropdown) {
-        bpb = static_cast<uint8_t>(lv_dropdown_get_selected(obj) + 3);
-        lv_label_set_text_fmt(currentBpbText, "%d bpb", bpb);
-        lv_obj_realign(currentBpbText);
       }
       break;
     }
@@ -124,7 +105,11 @@ void Metronome::OnEvent(lv_obj_t* obj, lv_event_t event) {
       }
       break;
     case LV_EVENT_CLICKED: {
-      if (obj == playPause) {
+      if (obj == bpbBtn) {
+        bpb = (bpb >= 7) ? 3 : static_cast<uint8_t>(bpb + 1);
+        lv_label_set_text_fmt(currentBpbText, "%d bpb", bpb);
+        lv_obj_realign(currentBpbText);
+      } else if (obj == playPause) {
         metronomeStarted = !metronomeStarted;
         if (metronomeStarted) {
           lv_label_set_text_static(lblPlayPause, Symbols::pause);

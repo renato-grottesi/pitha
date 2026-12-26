@@ -10,6 +10,7 @@
 #include "components/alarm/AlarmController.h"
 #include "components/battery/BatteryController.h"
 #include "components/ble/BleController.h"
+#include "components/calendar/CalendarController.h"
 #include "components/heartrate/HeartRateController.h"
 #include "components/motion/MotionController.h"
 #include "components/settings/Settings.h"
@@ -555,27 +556,17 @@ void AtAGlance::UpdateTopBar(bool force) {
   if (force || dateKey != lastDateKey || h12 != lastTopH12) {
     lastDateKey = dateKey;
     lastTopH12 = h12;
-    const time_t ttTime = std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(nowDt));
-    tm* tmTime = std::localtime(&ttTime);
+    const time_t ttTime =
+      std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(nowDt));
+    const uint32_t epochDay = (ttTime > 0) ? (static_cast<uint32_t>(ttTime) / 86400u) : 0u;
     int weekNum = 1;
-    if (tmTime != nullptr) {
-      if (h12) {
-        // %U: Sunday-based week number (00..53)
-        weekNum = (tmTime->tm_yday + 7 - tmTime->tm_wday) / 7;
-      } else {
-        // %V: ISO 8601 week number (01..53)
-        auto isLeap = [](int y) { return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0); };
-        const int year = tmTime->tm_year + 1900;
-        const int isoWday = (tmTime->tm_wday + 6) % 7;
-        int thuYday = tmTime->tm_yday - isoWday + 3;
-        const int yearDays = isLeap(year) ? 366 : 365;
-        if (thuYday < 0) {
-          thuYday += isLeap(year - 1) ? 366 : 365;
-        } else if (thuYday >= yearDays) {
-          thuYday -= yearDays;
-        }
-        weekNum = (thuYday / 7) + 1;
-      }
+    if (h12) {
+      // %U: Sunday-based week number (00..53)
+      const int yday0 = dateTimeController.DayOfYear() - 1;
+      const int wdaySun0 = (static_cast<int>(Controllers::CalendarController::DayOfWeekMon0(epochDay)) + 1) % 7;
+      weekNum = (yday0 + 7 - wdaySun0) / 7;
+    } else {
+      weekNum = Controllers::CalendarController::IsoWeekNumber(epochDay);
     }
     char dow[8];
     char mon[8];

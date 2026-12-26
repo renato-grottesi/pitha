@@ -16,6 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "components/alarm/AlarmController.h"
+#include "components/calendar/CalendarController.h"
 #include "systemtask/SystemTask.h"
 #include "task.h"
 #include <chrono>
@@ -67,34 +68,30 @@ void AlarmController::ScheduleAlarm() {
   xTimerStop(alarmTimer, 0);
 
   auto now = dateTimeController.CurrentDateTime();
-  alarmTime = now;
-  time_t ttAlarmTime = std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(alarmTime));
-  tm* tmAlarmTime = std::localtime(&ttAlarmTime);
+  const std::time_t nowSec =
+    std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(now));
+  uint32_t alarmDay = (nowSec > 0) ? (static_cast<uint32_t>(nowSec) / 86400u) : 0u;
 
-  // If the time being set has already passed today,the alarm should be set for tomorrow
+  // If the time being set has already passed today, the alarm should be set for tomorrow
   if (alarm.hours < dateTimeController.Hours() ||
       (alarm.hours == dateTimeController.Hours() && alarm.minutes <= dateTimeController.Minutes())) {
-    tmAlarmTime->tm_mday += 1;
-    // tm_wday doesn't update automatically
-    tmAlarmTime->tm_wday = (tmAlarmTime->tm_wday + 1) % 7;
+    alarmDay += 1u;
   }
-
-  tmAlarmTime->tm_hour = alarm.hours;
-  tmAlarmTime->tm_min = alarm.minutes;
-  tmAlarmTime->tm_sec = 0;
 
   // if alarm is in weekday-only mode, make sure it shifts to the next weekday
   if (alarm.recurrence == RecurType::Weekdays) {
-    if (tmAlarmTime->tm_wday == 0) { // Sunday, shift 1 day
-      tmAlarmTime->tm_mday += 1;
-    } else if (tmAlarmTime->tm_wday == 6) { // Saturday, shift 2 days
-      tmAlarmTime->tm_mday += 2;
+    const uint8_t dowMon0 = CalendarController::DayOfWeekMon0(alarmDay);
+    if (dowMon0 == 5u) { // Saturday, shift 2 days
+      alarmDay += 2u;
+    } else if (dowMon0 == 6u) { // Sunday, shift 1 day
+      alarmDay += 1u;
     }
   }
-  tmAlarmTime->tm_isdst = -1; // use system timezone setting to determine DST
 
-  // now can convert back to a time_point
-  alarmTime = std::chrono::system_clock::from_time_t(std::mktime(tmAlarmTime));
+  const std::time_t targetSec = static_cast<std::time_t>(alarmDay) * 86400 +
+                                static_cast<std::time_t>(alarm.hours) * 3600 +
+                                static_cast<std::time_t>(alarm.minutes) * 60;
+  alarmTime = std::chrono::system_clock::from_time_t(targetSec);
   auto secondsToAlarm = std::chrono::duration_cast<std::chrono::seconds>(alarmTime - now).count();
   xTimerChangePeriod(alarmTimer, secondsToAlarm * configTICK_RATE_HZ, 0);
   xTimerStart(alarmTimer, 0);

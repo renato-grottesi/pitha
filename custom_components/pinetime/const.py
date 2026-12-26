@@ -57,6 +57,9 @@ DEFAULT_STOCK_WATCHLIST: tuple[tuple[str, str, str], ...] = (
     ("AAPL", "AAPL", "Apple"),
     ("MSFT", "MSFT", "Microsoft"),
 )
+UV_SYNC_INTERVAL_SECONDS = 1800
+UV_DAT_PATH = "/uv.dat"
+TAMA_RES_DAT_PATH = "/tama_res.dat"
 
 # Maps Home Assistant weather condition strings to SimpleWeatherService::Icons
 WEATHER_CONDITION_MAP = {

@@ -17,6 +17,7 @@
 #include "components/cookingtimer/CookingTimerController.h"
 #include "components/breathe/BreatheController.h"
 #include "components/lucid/LucidController.h"
+#include "components/tamagotchi/PetController.h"
 #include "components/stopwatch/StopWatchController.h"
 #include "components/alarm/AlarmController.h"
 #include "touchhandler/TouchHandler.h"
@@ -117,6 +118,7 @@ namespace Pinetime {
       Pinetime::Controllers::CookingTimerController cookingTimerController;
       Pinetime::Controllers::BreatheController breatheController;
       Pinetime::Controllers::LucidController lucidController;
+      Pinetime::Controllers::PetController petController;
 
       AppControllers controllers;
       TaskHandle_t taskHandle;
@@ -172,6 +174,12 @@ namespace Pinetime {
       bool stepStateInit = false;
       bool stepGoalReachedToday = false;
       uint8_t lastStepDay = 0;
+
+      TickType_t lastPetPollTick = 0;
+      TickType_t gameSliceStartTick = 0;
+      bool gameActiveSession = false;
+      bool gameFirstSliceAwarded = false;
+      void UpdatePetHooks(bool forceSim);
 
       TickType_t CalculateSleepTime();
       TickType_t alwaysOnFrameCount;

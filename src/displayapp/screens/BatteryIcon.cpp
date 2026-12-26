@@ -2,7 +2,6 @@
 #include <cmath>
 #include "displayapp/screens/BatteryIcon.h"
 #include "displayapp/screens/Symbols.h"
-#include "displayapp/icons/battery/batteryicon.c"
 #include "displayapp/InfiniTimeTheme.h"
 #include <lvgl/src/lv_misc/lv_color.h>
 
@@ -11,13 +10,38 @@ using namespace Pinetime::Applications::Screens;
 BatteryIcon::BatteryIcon(bool colorOnLowBattery) : colorOnLowBattery {colorOnLowBattery} {};
 
 void BatteryIcon::Create(lv_obj_t* parent) {
-  batteryImg = lv_img_create(parent, nullptr);
-  lv_img_set_src(batteryImg, &batteryicon);
-  lv_obj_set_style_local_image_recolor(batteryImg, LV_IMG_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_BLACK);
+  batteryImg = lv_obj_create(parent, nullptr);
+  lv_obj_set_size(batteryImg, 12, 20);
+  lv_obj_set_click(batteryImg, false);
+  lv_obj_set_style_local_bg_opa(batteryImg, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
+  lv_obj_set_style_local_border_width(batteryImg, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+  lv_obj_set_style_local_radius(batteryImg, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+
+  batteryTip = lv_obj_create(batteryImg, nullptr);
+  lv_obj_set_size(batteryTip, 6, 2);
+  lv_obj_set_pos(batteryTip, 3, 0);
+  lv_obj_set_click(batteryTip, false);
+  lv_obj_set_style_local_bg_opa(batteryTip, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
+  lv_obj_set_style_local_bg_color(batteryTip, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+  lv_obj_set_style_local_border_width(batteryTip, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+  lv_obj_set_style_local_radius(batteryTip, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
+
+  batteryBody = lv_obj_create(batteryImg, nullptr);
+  lv_obj_set_size(batteryBody, 12, 18);
+  lv_obj_set_pos(batteryBody, 0, 2);
+  lv_obj_set_click(batteryBody, false);
+  lv_obj_set_style_local_bg_opa(batteryBody, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
+  lv_obj_set_style_local_border_width(batteryBody, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 2);
+  lv_obj_set_style_local_border_color(batteryBody, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+  lv_obj_set_style_local_radius(batteryBody, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
 
   batteryJuice = lv_obj_create(batteryImg, nullptr);
   lv_obj_set_width(batteryJuice, 8);
+  lv_obj_set_click(batteryJuice, false);
   lv_obj_align(batteryJuice, nullptr, LV_ALIGN_IN_BOTTOM_RIGHT, -2, -2);
+  lv_obj_set_style_local_bg_opa(batteryJuice, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
+  lv_obj_set_style_local_bg_color(batteryJuice, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+  lv_obj_set_style_local_border_width(batteryJuice, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
   lv_obj_set_style_local_radius(batteryJuice, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, 0);
 }
 
@@ -42,8 +66,8 @@ void BatteryIcon::SetBatteryPercentage(uint8_t percentage) {
 }
 
 void BatteryIcon::SetColor(lv_color_t color) {
-  lv_obj_set_style_local_image_recolor(batteryImg, LV_IMG_PART_MAIN, LV_STATE_DEFAULT, color);
-  lv_obj_set_style_local_image_recolor_opa(batteryImg, LV_IMG_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
+  lv_obj_set_style_local_bg_color(batteryTip, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, color);
+  lv_obj_set_style_local_border_color(batteryBody, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, color);
   lv_obj_set_style_local_bg_color(batteryJuice, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, color);
 }
 

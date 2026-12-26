@@ -123,6 +123,14 @@ namespace Pinetime {
 #endif
       }
 
+      void MarkUvDirty() {
+#ifndef PINETIME_IS_RECOVERY
+        uvDirty.store(true, std::memory_order_release);
+#endif
+      }
+
+      uint8_t GetCurrentUvTenths() const;
+
     private:
       TaskHandle_t taskHandle;
 
@@ -175,6 +183,16 @@ namespace Pinetime {
       uint32_t CurrentLocalEpoch() const;
       void ReloadCalendarWithSpiGuard();
       void CheckCalendarReminders();
+
+      std::atomic<bool> uvDirty {false};
+      uint32_t uvTodayEpochDay = 0;
+      uint8_t uvHourlyTenths[48] {};
+      uint8_t uvDisconnectedMinutes = 0;
+      uint8_t uvConnectedMinutes = 0;
+      bool uvCacheValid = false;
+      bool uvAlertFiredForDisconnect = false;
+      void ReloadUvWithSpiGuard();
+      void CheckUvOutdoorAlert();
 
       uint32_t CurrentStepsEpochDay() const;
       void LoadSteps();

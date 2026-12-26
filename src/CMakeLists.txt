@@ -381,6 +381,8 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Calendar.cpp
         displayapp/screens/Electricity.cpp
         displayapp/screens/Stocks.cpp
+        displayapp/screens/UvIndex.cpp
+        displayapp/screens/Tamagotchi.cpp
         displayapp/screens/Metronome.cpp
         #displayapp/screens/Motion.cpp
         displayapp/screens/Weather.cpp
@@ -502,6 +504,7 @@ list(APPEND SOURCE_FILES
         components/cookingtimer/CookingTimerController.cpp
         components/breathe/BreatheController.cpp
         components/lucid/LucidController.cpp
+        components/tamagotchi/PetController.cpp
         components/stopwatch/StopWatchController.cpp
         components/alarm/AlarmController.cpp
         components/calendar/CalendarController.cpp
@@ -657,6 +660,8 @@ set(INCLUDE_FILES
         displayapp/screens/Calendar.h
         displayapp/screens/Electricity.h
         displayapp/screens/Stocks.h
+        displayapp/screens/UvIndex.h
+        displayapp/screens/Tamagotchi.h
         displayapp/screens/Alarm.h
         displayapp/Colors.h
         displayapp/widgets/Counter.h
@@ -695,6 +700,7 @@ set(INCLUDE_FILES
         components/settings/Settings.h
         components/timer/Timer.h
         components/breathe/BreatheController.h
+        components/tamagotchi/PetController.h
         components/stopwatch/StopWatchController.h
         components/alarm/AlarmController.h
         components/calendar/CalendarController.h
@@ -945,7 +951,6 @@ target_compile_options(lvgl PRIVATE
         )
 
 set_source_files_properties(
-        displayapp/screens/Breakout.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
         displayapp/screens/WatchFaceLava.cpp

@@ -48,39 +48,35 @@ namespace Pinetime {
       void SetTimeZone(int8_t timezone, int8_t dst);
 
       uint16_t Year() const {
-        return 1900 + localTime.tm_year;
+        return year;
       }
 
       Months Month() const {
-        return static_cast<Months>(localTime.tm_mon + 1);
+        return month;
       }
 
       uint8_t Day() const {
-        return localTime.tm_mday;
+        return day;
       }
 
       Days DayOfWeek() const {
-        int daysSinceSunday = localTime.tm_wday;
-        if (daysSinceSunday == 0) {
-          return Days::Sunday;
-        }
-        return static_cast<Days>(daysSinceSunday);
+        return dayOfWeek;
       }
 
       int DayOfYear() const {
-        return localTime.tm_yday + 1;
+        return dayOfYear;
       }
 
       uint8_t Hours() const {
-        return localTime.tm_hour;
+        return hour;
       }
 
       uint8_t Minutes() const {
-        return localTime.tm_min;
+        return minute;
       }
 
       uint8_t Seconds() const {
-        return localTime.tm_sec;
+        return second;
       }
 
       /*
@@ -143,7 +139,14 @@ namespace Pinetime {
     private:
       void UpdateTime(uint32_t systickCounter, bool forceUpdate);
 
-      std::tm localTime;
+      uint16_t year = 1970;
+      Months month = Months::January;
+      uint8_t day = 1;
+      Days dayOfWeek = Days::Thursday;
+      uint16_t dayOfYear = 1;
+      uint8_t hour = 0;
+      uint8_t minute = 0;
+      uint8_t second = 0;
       int8_t tzOffset = 0;
       int8_t dstOffset = 0;
 

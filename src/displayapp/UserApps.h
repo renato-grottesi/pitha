@@ -7,6 +7,8 @@
 #include "displayapp/screens/Breakout.h"
 #include "displayapp/screens/Breathe.h"
 #include "displayapp/screens/Lucid.h"
+#include "displayapp/screens/UvIndex.h"
+#include "displayapp/screens/Tamagotchi.h"
 #include "displayapp/screens/BubbleLevel.h"
 #include "displayapp/screens/Calendar.h"
 #include "displayapp/screens/Electricity.h"

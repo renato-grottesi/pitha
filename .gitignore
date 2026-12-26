@@ -58,3 +58,8 @@ package-lock.json
 
 # build tarballs
 homeassistant/pinetime_custom_component.tar.gz
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+

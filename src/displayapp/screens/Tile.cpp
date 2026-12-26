@@ -256,6 +256,55 @@ namespace {
     return LV_DESIGN_RES_OK;
   }
 
+  lv_design_res_t YoshiEggIconDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    if (mode != LV_DESIGN_DRAW_MAIN) {
+      return LV_DESIGN_RES_OK;
+    }
+    // 2-bit 12x14 Yoshi Egg @ 2x = 24x28 px (0=transp/spots, 1=soft gray shading, 2=white shell)
+    static constexpr uint32_t kEggRows[14] = {
+      0x00AA00u, 0x02AA80u, 0x0A0AA0u, 0x280AA8u, 0x2AAA98u, 0xAAA806u, 0xAAA806u,
+      0xAAAA06u, 0xA02A96u, 0xA00A96u, 0xA82A96u, 0x2AAA58u, 0x0AA950u, 0x02AA80u,
+    };
+    const lv_coord_t ox = static_cast<lv_coord_t>((obj->coords.x1 + obj->coords.x2) / 2 - 12);
+    const lv_coord_t oy = static_cast<lv_coord_t>((obj->coords.y1 + obj->coords.y2) / 2 - 14);
+    const lv_color_t cols[4] = {
+      LV_COLOR_BLACK,
+      LV_COLOR_MAKE(0xB8, 0xC4, 0xD8),
+      LV_COLOR_WHITE,
+      LV_COLOR_WHITE,
+    };
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_opa = LV_OPA_COVER;
+    dsc.border_width = 0;
+    dsc.radius = 0;
+
+    for (int r = 0; r < 14; ++r) {
+      const uint32_t rowBits = kEggRows[r];
+      int c = 0;
+      while (c < 12) {
+        const uint8_t px = static_cast<uint8_t>((rowBits >> ((11 - c) * 2)) & 0x03u);
+        if (px == 0u) {
+          ++c;
+          continue;
+        }
+        int cEnd = c;
+        while (cEnd + 1 < 12 && (((rowBits >> ((11 - (cEnd + 1)) * 2)) & 0x03u) == px)) {
+          ++cEnd;
+        }
+        dsc.bg_color = cols[px];
+        const lv_area_t area {static_cast<lv_coord_t>(ox + c * 2),
+                              static_cast<lv_coord_t>(oy + r * 2),
+                              static_cast<lv_coord_t>(ox + (cEnd + 1) * 2 - 1),
+                              static_cast<lv_coord_t>(oy + r * 2 + 1)};
+        lv_draw_rect(&area, clipArea, &dsc);
+        c = cEnd + 1;
+      }
+    }
+    return LV_DESIGN_RES_OK;
+  }
+
   lv_design_cb_t GetCustomTileIconCb(Pinetime::Applications::Apps app) {
     switch (app) {
       case Pinetime::Applications::Apps::PacRing:
@@ -268,6 +317,8 @@ namespace {
         return CalendarIconDesignCb;
       case Pinetime::Applications::Apps::Stocks:
         return StocksIconDesignCb;
+      case Pinetime::Applications::Apps::Tamagotchi:
+        return YoshiEggIconDesignCb;
       default:
         return nullptr;
     }

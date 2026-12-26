@@ -1075,3 +1075,653 @@ def parse_stocks_dat(data: bytes) -> dict[str, Any] | None:
         "entries": entries[: hdr["count"]],
         "raw_entries": entries,
     }
+
+
+# /uv.dat binary format (16 B UvHeader + 96 B UvPayload = 112 B fixed)
+UV_MAGIC = 0x31495655  # "UVI1" in little-endian ('U','V','I','1')
+UV_VERSION = 1
+UV_HOURS = 48
+UV_UNAVAILABLE_U8 = 0xFF
+
+UV_HEADER_STRUCT = struct.Struct("<IBBHII")  # 16 bytes
+UV_PAYLOAD_STRUCT = struct.Struct("<48B48B")  # 96 bytes
+UV_FILE_SIZE = UV_HEADER_STRUCT.size + UV_PAYLOAD_STRUCT.size  # 112 bytes
+
+
+def _to_uv_tenths_u8(val: Any) -> int:
+    """Scale a numeric UV index (0.0..25.0) to integer tenths (0..250), or 0xFF if unavailable."""
+    if val is None or isinstance(val, bool):
+        return UV_UNAVAILABLE_U8
+    try:
+        f = float(val)
+    except (ValueError, TypeError):
+        return UV_UNAVAILABLE_U8
+    if not math.isfinite(f) or f < 0.0:
+        return UV_UNAVAILABLE_U8
+    return max(0, min(250, int(round(f * 10.0))))
+
+
+def pack_uv_dat(
+    uv_values: list[Any],
+    clear_values: list[Any] | None,
+    today_epoch_day: int,
+) -> tuple[bytes, int]:
+    """Pack 48 hourly UV + clear-sky UV slots into the fixed 112-byte /uv.dat binary format.
+
+    Returns (binary_blob, payload_crc32).
+    """
+    uv_seq = uv_values if isinstance(uv_values, (list, tuple)) else ()
+    clr_seq = clear_values if isinstance(clear_values, (list, tuple)) else ()
+
+    uv_u8 = [
+        _to_uv_tenths_u8(uv_seq[i]) if i < len(uv_seq) else UV_UNAVAILABLE_U8
+        for i in range(UV_HOURS)
+    ]
+    clr_u8 = [
+        _to_uv_tenths_u8(clr_seq[i]) if i < len(clr_seq) else uv_u8[i]
+        for i in range(UV_HOURS)
+    ]
+
+    payload = UV_PAYLOAD_STRUCT.pack(*uv_u8, *clr_u8)
+    payload_crc32 = zlib.crc32(payload) & 0xFFFFFFFF
+    header = UV_HEADER_STRUCT.pack(
+        UV_MAGIC,
+        UV_VERSION,
+        0,
+        0,
+        today_epoch_day & 0xFFFFFFFF,
+        payload_crc32,
+    )
+    return header + payload, payload_crc32
+
+
+def parse_uv_header_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse the 16-byte /uv.dat header."""
+    if len(data) < UV_HEADER_STRUCT.size:
+        return None
+    magic, version, flags, reserved, today_epoch_day, payload_crc32 = (
+        UV_HEADER_STRUCT.unpack_from(data, 0)
+    )
+    if magic != UV_MAGIC or version != UV_VERSION:
+        return None
+    return {
+        "version": version,
+        "flags": flags,
+        "reserved": reserved,
+        "today_epoch_day": today_epoch_day,
+        "payload_crc32": payload_crc32,
+    }
+
+
+def parse_uv_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse and CRC32-verify a complete 112-byte /uv.dat binary blob."""
+    hdr = parse_uv_header_dat(data)
+    if hdr is None or len(data) != UV_FILE_SIZE:
+        return None
+    payload = data[UV_HEADER_STRUCT.size :]
+    if (zlib.crc32(payload) & 0xFFFFFFFF) != hdr["payload_crc32"]:
+        return None
+    unpacked = UV_PAYLOAD_STRUCT.unpack_from(payload, 0)
+    return {
+        **hdr,
+        "uv_tenths": list(unpacked[:UV_HOURS]),
+        "clear_tenths": list(unpacked[UV_HOURS:]),
+    }
+
+
+# /tama_res.dat binary format (16 B ResHeader + 8 x 48 B RGB888 palettes + 33 x 512 B 4bpp sprites)
+TAMA_RES_MAGIC = 0x31524D54  # "TMR1" in little-endian
+TAMA_RES_VERSION = 1
+TAMA_PALETTE_COUNT = 8
+TAMA_FRAMES_PER_SPECIES = 5  # 0=Idle1, 1=Idle2, 2=Happy, 3=Stressed, 4=Sleeping
+TAMA_SPRITE_COUNT = 33       # 6*5 species frames + Egg(30) + TombHalo(31) + TombPlain(32)
+TAMA_SPRITE_BYTES = 512      # 32x32 @ 4bpp
+TAMA_RES_HEADER_STRUCT = struct.Struct("<IBBBBII")  # 16 bytes
+TAMA_RES_FILE_SIZE = (
+    TAMA_RES_HEADER_STRUCT.size
+    + TAMA_PALETTE_COUNT * 48
+    + TAMA_SPRITE_COUNT * TAMA_SPRITE_BYTES
+)  # 17,296 bytes
+
+_TAMA_COMMON_EXTRA: dict[str, tuple[int, int, int]] = {
+    "!": (0xFB, 0x71, 0x85),  # Coral stress bolt
+    "*": (0xFB, 0xBF, 0x24),  # Golden happy sparkle
+    "Z": (0x38, 0xBD, 0xF8),  # Cyan sleep Zzz
+}
+
+_PINEKIN_BASE: tuple[str, ...] = (
+    "...............LL...............",
+    "..............LLLL..............",
+    ".............LLGLLL.............",
+    "...............GG...............",
+    "............OOOOOOOO............",
+    "..........OOCCCCCCCCOO..........",
+    ".........OCCKCCCCCCKCCO.........",
+    "........OCCCCKCCCCKCCCCO........",
+    ".......OCCKCCCCKKCCCCKCCO.......",
+    "......OCCCCCCCCCCCCCCCCCCO......",
+    "......OOOOOOOOOOOOOOOCOOOO......",
+    ".....OOBBBBBBBBBBBBBBBBOOO......",
+    ".....OBBBBBBBBBBBBBBBBBBBBO.....",
+    "....OBBBBBBBBBBBBBBBBBBBBBO.....",
+    "....OBBBBEEBBBBBBBBEEBBBBBO.....",
+    "....OBBBBWEBBBBBBBBWEBBBBBO.....",
+    "....OBBBBEEBBBBBBBBEEBBBBBO.....",
+    "....OBBRRBBBBBBBBBBBBRRBBBO.....",
+    "....OBBRRBBBBBOOBBBBBRRBBBO.....",
+    ".....OBBBBBBBBOOBBBBBBBBBO......",
+    ".....OBBBBBBBBBBBBBBBBBBBO......",
+    "....OOBBBBBBBBBBBBBBBBBBBOO.....",
+    "...OCCOBBBBBBBBBBBBBBBBBOCCO....",
+    "...OCCOBBBBBBBBBBBBBBBBBOCCO....",
+    "....OO.OBBBBBBBBBBBBBBBO.OO.....",
+    "........OOBBBBBBBBBBBBOO........",
+    ".........OOOOOOOOOOOOOO.........",
+    ".........OOCCOO..OOCCOO.........",
+    ".........OCCCCO..OCCCCO.........",
+    "..........OOOO....OOOO..........",
+    "................................",
+    "................................",
+)
+_PINEKIN_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x12, 0x16, 0x1F),
+    "L": (0x34, 0xD3, 0x99),
+    "G": (0x15, 0x80, 0x55),
+    "C": (0xB8, 0x73, 0x3E),
+    "K": (0x7C, 0x48, 0x22),
+    "B": (0xF3, 0xE5, 0xC8),
+    "E": (0x14, 0x18, 0x20),
+    "W": (0xFF, 0xFF, 0xFF),
+    "R": (0xFB, 0x71, 0x85),
+    **_TAMA_COMMON_EXTRA,
+}
+
+_KITSUNE_BASE: tuple[str, ...] = (
+    "................................",
+    "....OO....................OO....",
+    "...OFOO..................OOFO...",
+    "...OFFOO................OOFFO...",
+    "..OFPFFOO..............OOFFPFO..",
+    "..OFPFFFOO....OOOO....OOFFFPFO..",
+    "..OFFPFFFOOOOOOOOOOOOOOFFFPFFO..",
+    "..OFFFFFFFFFFFFFFFFFFFFFFFFFFO..",
+    "...OFFFFFFFFFFFFFFFFFFFFFFFFO...",
+    "...OFFFFFFFFFFFFFFFFFFFFFFFFO...",
+    "...OFFFFFEEFFFFFFFFFFEEFFFFFO...",
+    "..OOFFFFFWEFFFFFFFFFFWEFFFFFOO..",
+    "..OFFFFFFEEFFFFFFFFFFEEFFFFFFO..",
+    "..OFFFFRRWWWWFFFFFFWWWWFRRFFFO..",
+    "..OFFFFFWWWWWWFFFFWWWWWWFFFFFO..",
+    "...OWWWFFFFFFFFOOFFFFFFFFWWWO...",
+    "....OWWWFFFFFFOOOOFFFFFFWWWO....",
+    ".....OOOOOFFFFFWWFFFFFOOOOO.....",
+    "........OOFFFFWWWWFFFFOO........",
+    ".......OFFFWWWWWWWWWWFFFO.......",
+    "......OFFFWWWWWWWWWWWWFFFO..OOO.",
+    "......OFFFWWWWWWWWWWWWFFFO.OWWWO",
+    "......OFFFFWWWWWWWWWWFFFFOOWFFWO",
+    ".......OFFFFWWWWWWWWFFFFOOWFFFO.",
+    "........OOFFFFFFFFFFFFOOOWFFFO..",
+    ".........OOFFOO..OOFFOO.OFFFFO..",
+    ".........OEEEO....OEEEO..OOOO...",
+    "..........OOO......OOO..........",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+)
+_KITSUNE_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x10, 0x12, 0x18),
+    "F": (0xF5, 0x84, 0x26),
+    "P": (0x3A, 0x22, 0x20),
+    "W": (0xF8, 0xF9, 0xFA),
+    "E": (0x18, 0x1A, 0x24),
+    "R": (0xFB, 0x71, 0x85),
+    **_TAMA_COMMON_EXTRA,
+}
+
+_MOCHI_BASE: tuple[str, ...] = (
+    "................................",
+    "...............OO...............",
+    "..............OBBO..............",
+    ".............OBHHBO.............",
+    "............OBBHBHBO............",
+    "..........OOBBBBBBBBOO..........",
+    "........OOBBBBBBBBBBBBOO........",
+    ".......OBBBHHHBBBBBBBBBBBO......",
+    "......OBBBHHBBBBBBBBBBBBBBO.....",
+    ".....OBBBHBBBBBBBBBBBBBBBBBO....",
+    "....OBBBBBBBBBBBBBBBBBBBBBBBO...",
+    "....OBBBBBEEBBBBBBBBEEBBBBBBBO..",
+    "...OBBBBBBWEBBBBBBBBWEBBBBBBBO..",
+    "...OBBBBBBEEBBBBBBBBEEBBBBBBBO..",
+    "...OBBPPBBBBBBBBBBBBBBBBPPBBBO..",
+    "...OBBPPBBBBBBOOOOBBBBBBPPBBBO..",
+    "...OBBBBBBBBBBO..OBBBBBBBBBBBO..",
+    "...OBBBBBBBBBBBBBBBBBBBBBBBBBO..",
+    "...OBBBBBBBBBBBBBBBBBBBBBBBBBO..",
+    "....OBBBBBBBBBBBBBBBBBBBBBBBO...",
+    "....OOBBBBBBBBBBBBBBBBBBBBBOO...",
+    ".....OBBBBBBBBBBBBBBBBBBBBBO....",
+    "......OOBBBBBBBBBBBBBBBBBOO.....",
+    "........OOOOOOOOOOOOOOOOO.......",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+)
+_MOCHI_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x0E, 0x14, 0x1E),
+    "B": (0x38, 0xBD, 0xF8),
+    "H": (0xBA, 0xE6, 0xFD),
+    "E": (0x0F, 0x17, 0x2A),
+    "W": (0xFF, 0xFF, 0xFF),
+    "P": (0xFB, 0x71, 0x85),
+    **_TAMA_COMMON_EXTRA,
+}
+
+_BITBOT_BASE: tuple[str, ...] = (
+    "...............OO...............",
+    "..............OYYO..............",
+    "..............OYYO..............",
+    "...............OO...............",
+    "...............OO...............",
+    ".......OOOOOOOOOOOOOOOOOO.......",
+    "......OMMMMMMMMMMMMMMMMMMO......",
+    ".....OMMOOOOOOOOOOOOOOOOMMO.....",
+    ".....OMODDDDDDDDDDDDDDDDOMO.....",
+    "....OOMODDDDDDDDDDDDDDDDOMOO....",
+    "...OMOMODDDCCCDDDDDCCCDDDOMOMO..",
+    "...OMOMODDCCWCDDDDCCWCDDDOMOMO..",
+    "...OMOMODDDCCCDDDDDCCCDDDOMOMO..",
+    "....OOMODDDDDDDDDDDDDDDDOMOO....",
+    ".....OMODDDDDCCCCCCDDDDDOMO.....",
+    ".....OMMOOOOOOOOOOOOOOOOMMO.....",
+    "......OMMMMMMMMMMMMMMMMMMO......",
+    ".......OOOOOOOOOOOOOOOOOO.......",
+    ".........OOMMMMMMMMMMOO.........",
+    ".......OOMMMOOOOOOOOOMMOO.......",
+    "......OMMOMMMYYYYYYMMMOMMO......",
+    "......OMMOMMMYYOOYYMMMOMMO......",
+    ".......OO.OMMYYYYYYMMO.OO.......",
+    "..........OMMOOOOOOMMO..........",
+    "..........OMMMMMMMMMMO..........",
+    "...........OOOOOOOOOO...........",
+    "...........OOMO..OMOO...........",
+    "..........OMMMO..OMMMO..........",
+    "..........OOOOO..OOOOO..........",
+    "................................",
+    "................................",
+    "................................",
+)
+_BITBOT_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x0E, 0x12, 0x1A),
+    "M": (0x94, 0xA3, 0xB8),
+    "D": (0x0F, 0x22, 0x2E),
+    "C": (0x34, 0xD3, 0x99),
+    "W": (0xFF, 0xFF, 0xFF),
+    "Y": (0xF5, 0xA6, 0x23),
+    **_TAMA_COMMON_EXTRA,
+}
+
+_DRAKE_BASE: tuple[str, ...] = (
+    "................................",
+    "............OO....OO............",
+    "...........OYYO..OYYO...........",
+    ".........OOOOOOOOOOOOOO.........",
+    "........OGGGGGGGGGGGGGGO..OO....",
+    ".......OGGGGGGGGGGGGGGGGOOYYO...",
+    "......OGGGGGGGGGGGGGGGGGGOOO....",
+    ".....OGGGGGGGGGGGGGGGGGGGGO.....",
+    ".....OGGGGGGGGGGGGGGGGGGGGO.....",
+    "....OGGGGGGGGGGGGGGGGGGGGGGO....",
+    "....OGGGGEEGGGGGGGGGGEEGGGGO....",
+    "....OGGGGWEGGGGGGGGGGWEGGGGO....",
+    "....OGGGGEEGGGGGGGGGGEEGGGGO....",
+    ".....OGGGGGGGGGGGGGGGGGGGGOOYY..",
+    ".....OGGGPPGGGGGGGGGGPPGGGOOO...",
+    "......OGGGGGGOOOOOOGGGGGGO......",
+    ".......OOGGGGGGGGGGGGGGOO.......",
+    "........OGGGGYYYYYYGGGGO........",
+    ".......OGGGGYYYYYYYYGGGGO.......",
+    "......OOGGGYYYYYYYYYYGGGGO..OO..",
+    ".....OGGOGGYYYYYYYYYYGGGGO.OGGO.",
+    ".....OOOOOGGYYYYYYYYGGGGGOOGGGO.",
+    ".........OGGGYYYYYYGGGGGGGGGGO..",
+    "..........OOGGGGGGGGGGGGGGGGO...",
+    "...........OOOOOOOOOOOOOOOOO....",
+    "..........OGGGO....OGGGO........",
+    ".........OWWWWO....OWWWWO.......",
+    "..........OOOO......OOOO........",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+)
+_DRAKE_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x10, 0x16, 0x1D),
+    "G": (0x34, 0xD3, 0x99),
+    "Y": (0xFB, 0xBF, 0x24),
+    "W": (0xF8, 0xF9, 0xFA),
+    "E": (0x11, 0x18, 0x27),
+    "P": (0xFB, 0x71, 0x85),
+    **_TAMA_COMMON_EXTRA,
+}
+
+_OWLET_BASE: tuple[str, ...] = (
+    "................................",
+    "................................",
+    ".....OO..............OO.........",
+    "....OPPO............OPPO........",
+    "....OPPOO..OOOOOO..OOPPO........",
+    "....OPPPPOOPPPPPPOOPPPPO........",
+    ".....OPPPPPPPPPPPPPPPPO.........",
+    ".....OPPPWWWWPPWWWWPPPO.........",
+    "....OPPPWWWWWWWWWWWWPPPO........",
+    "....OPPWWEEWWWWWWEEWWPPO........",
+    "....OPPWWWEWWWWWWWEWWPPO........",
+    "....OPPPWWWWWWWWWWWWPPPO........",
+    "....OPPPPWWWWYYWWWWPPPPO........",
+    ".....OPPPPPPYYYYPPPPPPO.........",
+    ".....OPPPPPPPYYPPPPPPPO.........",
+    "....OOOPPPPPCCCCPPPPPPOOO.......",
+    "...ODDDOOPCCCCCCCCPPOODDDO......",
+    "...ODDDPOPCCCPPPCCCPOODDDDO.....",
+    "...ODDDPOPCCCCCCCCCCPODDDDO.....",
+    "....OOOPOPCCCPPPCCCPPPOOOO......",
+    ".......OOPCCCCCCCCCCPOO.........",
+    "........OOPPPPPPPPPPOO..........",
+    ".........OOOOOOOOOOOO...........",
+    "..........OYYO..OYYO............",
+    ".........OYYYO..OYYYO...........",
+    "..........OOO....OOO............",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+)
+_OWLET_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x10, 0x12, 0x1C),
+    "P": (0x81, 0x8C, 0xF8),
+    "D": (0x4F, 0x46, 0xE5),
+    "C": (0xE0, 0xE7, 0xFF),
+    "W": (0xF8, 0xF9, 0xFA),
+    "E": (0x1E, 0x1B, 0x4B),
+    "Y": (0xF5, 0xA6, 0x23),
+    **_TAMA_COMMON_EXTRA,
+}
+
+_YOSHI_EGG_32: tuple[str, ...] = (
+    "................................",
+    "................................",
+    "................................",
+    "............OOOOOOOO............",
+    "..........OOWWWWWWWWOO..........",
+    ".........OWWGGGGWWWWWWOO........",
+    "........OWWGGGGGGWWWWWWWO.......",
+    ".......OWWWGGGGGGWWWWWWWWO......",
+    "......OWWWWWGGGGWWWWWWWWWWO.....",
+    "......OWWWWWWWWWWWWWWWGGGWO.....",
+    ".....OWWWWWWWWWWWWWWWGGGGGWO....",
+    ".....OWWWWWWWWWWWWWWWGGGGGGWO...",
+    "....OWWWWWWWWWWWWWWWWGGGGGGWO...",
+    "....OWWWGGGGWWWWWWWWWWGGGGWWO...",
+    "....OWWGGGGGGWWWWWWWWWWWWWWWO...",
+    "....OWGGGGGGGGWWWWWWWWWWWSSWO...",
+    "....OWGGGGGGGGWWWWWWWWWWSSSWO...",
+    "....OWWGGGGGGWWWWWWWWWWWSSSWO...",
+    "....OWWWGGGGWWWWWWWWGGGWWSSWO...",
+    ".....OWWWWWWWWWWWWWGGGGGWSWO....",
+    ".....OWWWWWWWWWWWWWGGGGGWWWO....",
+    "......OWWWWWWWWWWWWWGGGWWWO.....",
+    ".......OWWWWWWWWWWWWWWWSSWO.....",
+    "........OOWWWWWWWWWWWSSSOO......",
+    "..........OOWWWWWWWWWOO.........",
+    "............OOOOOOOOO...........",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+)
+_EGG_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x10, 0x16, 0x1F),
+    "W": (0xF8, 0xF9, 0xFA),
+    "G": (0x34, 0xD3, 0x99),
+    "S": (0xC8, 0xD3, 0xE3),
+}
+
+_TOMB_HALO_32: tuple[str, ...] = (
+    "................................",
+    "................................",
+    "..............YYYY..............",
+    "............YY....YY............",
+    "..............YYYY..............",
+    "................................",
+    "...........OOOOOOOOOO...........",
+    ".........OOMMMMMMMMMMOO.........",
+    "........OMMHHHHHHHHHHMMO........",
+    ".......OMMHMMMMMMMMMMHMMO.......",
+    ".......OMMHMOOOMOOOMMHMMO.......",
+    ".......OMMHMOOOMOMOMMHMMO.......",
+    ".......OMMHMOOMMMOOMMHMMO.......",
+    ".......OMMHMOMMMMMOMMHMMO.......",
+    ".......OMMHMMMMMMMMMMHMMO.......",
+    ".......OMMHMMOOOOOOMMHMMO.......",
+    ".......OMMHMMMMMMMMMMHMMO.......",
+    ".......OMMHMMMOOOOMMMHMMO..LL...",
+    ".......OMMHMMMMMMMMMMHMMO.LLLL..",
+    ".......OMMMMMMMMMMMMMMMMO..GG...",
+    "......OOMMMMMMMMMMMMMMMMOO.GG...",
+    ".....OMMMMMMMMMMMMMMMMMMMMOOG...",
+    "....OOOOOOOOOOOOOOOOOOOOOOOOO...",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+)
+_TOMB_PAL: dict[str, tuple[int, int, int]] = {
+    "O": (0x0E, 0x12, 0x1A),
+    "M": (0x64, 0x74, 0x8B),
+    "H": (0x94, 0xA3, 0xB8),
+    "Y": (0xF5, 0xA6, 0x23),
+    "L": (0x34, 0xD3, 0x99),
+    "G": (0x15, 0x80, 0x55),
+}
+
+
+def _overlay_patch(grid: list[list[str]], r0: int, c0: int, patch: tuple[str, ...]) -> None:
+    """Stamp non-space characters from patch onto a mutable 32x32 char grid."""
+    for dr, prow in enumerate(patch):
+        rr = r0 + dr
+        if 0 <= rr < 32:
+            for dc, ch in enumerate(prow):
+                cc = c0 + dc
+                if ch != " " and 0 <= cc < 32:
+                    grid[rr][cc] = ch
+
+
+def _build_species_frames(
+    base: tuple[str, ...],
+    bg_ch: str,
+    eye_ch: str,
+    eye_row: int,
+    left_col: int,
+    right_col: int,
+) -> list[tuple[str, ...]]:
+    """Derive 5 expressive 32x32 frames (Idle1, Idle2, Happy, Stressed, Sleeping) for a species."""
+    f_idle1 = base
+
+    # Frame 1: Idle2 (subtle blink / breathing)
+    g1 = [list(r) for r in base]
+    for c in (left_col, left_col + 1, right_col, right_col + 1):
+        g1[eye_row][c] = bg_ch
+    f_idle2 = tuple("".join(r) for r in g1)
+
+    # Frame 2: Happy (^ ^ joyful eyes + golden sparkles)
+    g2 = [list(r) for r in base]
+    for r in range(eye_row, eye_row + 3):
+        for c in (left_col - 1, left_col, left_col + 1, left_col + 2, right_col - 1, right_col, right_col + 1, right_col + 2):
+            if 0 <= r < 32 and 0 <= c < 32 and g2[r][c] in ("E", "W", "C"):
+                g2[r][c] = bg_ch
+    _overlay_patch(g2, eye_row, left_col - 1, (f" {eye_ch}{eye_ch} ", f"{eye_ch}  {eye_ch}"))
+    _overlay_patch(g2, eye_row, right_col - 1, (f" {eye_ch}{eye_ch} ", f"{eye_ch}  {eye_ch}"))
+    _overlay_patch(g2, 1, 2, (" * ", "***", " * "))
+    _overlay_patch(g2, 2, 27, (" * ", "***", " * "))
+    f_happy = tuple("".join(r) for r in g2)
+
+    # Frame 3: Stressed (> < frazzled eyes + coral stress bolts)
+    g3 = [list(r) for r in base]
+    for r in range(eye_row, eye_row + 3):
+        for c in (left_col - 1, left_col, left_col + 1, left_col + 2, right_col - 1, right_col, right_col + 1, right_col + 2):
+            if 0 <= r < 32 and 0 <= c < 32 and g3[r][c] in ("E", "W", "C"):
+                g3[r][c] = bg_ch
+    st_ch = "!" if bg_ch == "D" else eye_ch
+    _overlay_patch(g3, eye_row, left_col - 1, (f"{st_ch}   ", f" {st_ch}{st_ch} ", f"{st_ch}   "))
+    _overlay_patch(g3, eye_row, right_col - 1, (f"   {st_ch}", f" {st_ch}{st_ch} ", f"   {st_ch}"))
+    _overlay_patch(g3, 0, 1, ("!! ", " !!", "!! "))
+    _overlay_patch(g3, 0, 28, (" !!", "!! ", " !!"))
+    f_stressed = tuple("".join(r) for r in g3)
+
+    # Frame 4: Sleeping (closed - - eyelids + floating cyan Zzz)
+    g4 = [list(r) for r in base]
+    for r in range(eye_row, eye_row + 3):
+        for c in (left_col - 1, left_col, left_col + 1, left_col + 2, right_col - 1, right_col, right_col + 1, right_col + 2):
+            if 0 <= r < 32 and 0 <= c < 32 and g4[r][c] in ("E", "W", "C"):
+                g4[r][c] = bg_ch
+    _overlay_patch(g4, eye_row + 1, left_col - 1, (f"{eye_ch}{eye_ch}{eye_ch}",))
+    _overlay_patch(g4, eye_row + 1, right_col, (f"{eye_ch}{eye_ch}{eye_ch}",))
+    _overlay_patch(g4, 0, 24, ("ZZZZZ", "   Z ", "  Z  ", "ZZZZZ"))
+    _overlay_patch(g4, 5, 27, ("ZZZ", " Z ", "ZZZ"))
+    f_sleep = tuple("".join(r) for r in g4)
+
+    return [f_idle1, f_idle2, f_happy, f_stressed, f_sleep]
+
+
+def _encode_palette_and_sprites(
+    pal_dict: dict[str, tuple[int, int, int]],
+    frames: list[tuple[str, ...]],
+) -> tuple[bytes, list[bytes]]:
+    """Encode an RGB888 palette (48 B, max 15 opaque colors) and 32x32 4bpp frames (512 B each)."""
+    keys = list(pal_dict.keys())
+    if len(keys) > 15:
+        raise ValueError(f"Palette exceeds 15 opaque colors: {len(keys)}")
+    ch_to_idx: dict[str, int] = {".": 0}
+    pal_raw = bytearray(48)
+    for i, k in enumerate(keys, start=1):
+        ch_to_idx[k] = i
+        r, g, b = pal_dict[k]
+        pal_raw[i * 3] = r & 0xFF
+        pal_raw[i * 3 + 1] = g & 0xFF
+        pal_raw[i * 3 + 2] = b & 0xFF
+
+    encoded_frames: list[bytes] = []
+    for rows in frames:
+        if len(rows) != 32:
+            raise ValueError(f"Sprite has {len(rows)} rows instead of 32")
+        buf = bytearray(TAMA_SPRITE_BYTES)
+        pos = 0
+        for row in rows:
+            if len(row) != 32:
+                raise ValueError(f"Sprite row length {len(row)} != 32: {row!r}")
+            for c in range(0, 32, 2):
+                hi = ch_to_idx[row[c]]
+                lo = ch_to_idx[row[c + 1]]
+                buf[pos] = ((hi & 0x0F) << 4) | (lo & 0x0F)
+                pos += 1
+        encoded_frames.append(bytes(buf))
+    return bytes(pal_raw), encoded_frames
+
+
+_CACHED_TAMA_RES: tuple[bytes, int] | None = None
+
+
+def pack_tama_res_dat() -> tuple[bytes, int]:
+    """Build the deterministic 17,296-byte /tama_res.dat sprite pack for all 6 Tamagotchi creatures."""
+    global _CACHED_TAMA_RES
+    if _CACHED_TAMA_RES is not None:
+        return _CACHED_TAMA_RES
+
+    species_specs = (
+        (_PINEKIN_PAL, _build_species_frames(_PINEKIN_BASE, "B", "E", 14, 9, 19)),
+        (_KITSUNE_PAL, _build_species_frames(_KITSUNE_BASE, "F", "E", 10, 9, 21)),
+        (_MOCHI_PAL, _build_species_frames(_MOCHI_BASE, "B", "E", 11, 9, 19)),
+        (_BITBOT_PAL, _build_species_frames(_BITBOT_BASE, "D", "C", 10, 10, 19)),
+        (_DRAKE_PAL, _build_species_frames(_DRAKE_BASE, "G", "E", 10, 9, 21)),
+        (_OWLET_PAL, _build_species_frames(_OWLET_BASE, "W", "E", 9, 9, 17)),
+    )
+
+    tomb_plain = tuple(r.replace("Y", ".") for r in _TOMB_HALO_32)
+
+    palettes_blob = bytearray()
+    sprites_blob = bytearray()
+
+    for pal_dict, frames in species_specs:
+        pal_b, spr_list = _encode_palette_and_sprites(pal_dict, frames)
+        palettes_blob.extend(pal_b)
+        for sb in spr_list:
+            sprites_blob.extend(sb)
+
+    egg_pal_b, egg_sprs = _encode_palette_and_sprites(_EGG_PAL, [_YOSHI_EGG_32])
+    palettes_blob.extend(egg_pal_b)
+    sprites_blob.extend(egg_sprs[0])
+
+    tomb_pal_b, tomb_sprs = _encode_palette_and_sprites(
+        _TOMB_PAL, [_TOMB_HALO_32, tomb_plain]
+    )
+    palettes_blob.extend(tomb_pal_b)
+    sprites_blob.extend(tomb_sprs[0])
+    sprites_blob.extend(tomb_sprs[1])
+
+    payload = bytes(palettes_blob) + bytes(sprites_blob)
+    payload_crc32 = zlib.crc32(payload) & 0xFFFFFFFF
+    header = TAMA_RES_HEADER_STRUCT.pack(
+        TAMA_RES_MAGIC,
+        TAMA_RES_VERSION,
+        TAMA_PALETTE_COUNT,
+        TAMA_SPRITE_COUNT,
+        0,
+        payload_crc32,
+        0,
+    )
+    blob = header + payload
+    if len(blob) != TAMA_RES_FILE_SIZE:
+        raise AssertionError(f"Unexpected /tama_res.dat size: {len(blob)}")
+    _CACHED_TAMA_RES = (blob, payload_crc32)
+    return _CACHED_TAMA_RES
+
+
+def parse_tama_res_header_dat(data: bytes) -> dict[str, int] | None:
+    """Parse the 16-byte /tama_res.dat header."""
+    if len(data) < TAMA_RES_HEADER_STRUCT.size:
+        return None
+    magic, version, pal_cnt, spr_cnt, reserved, payload_crc32, reserved2 = (
+        TAMA_RES_HEADER_STRUCT.unpack_from(data, 0)
+    )
+    if (
+        magic != TAMA_RES_MAGIC
+        or version != TAMA_RES_VERSION
+        or pal_cnt != TAMA_PALETTE_COUNT
+        or spr_cnt != TAMA_SPRITE_COUNT
+    ):
+        return None
+    return {
+        "version": version,
+        "palette_count": pal_cnt,
+        "sprite_count": spr_cnt,
+        "reserved": reserved,
+        "payload_crc32": payload_crc32,
+        "reserved2": reserved2,
+    }

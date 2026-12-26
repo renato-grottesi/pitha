@@ -61,6 +61,8 @@
 #include "UserApps.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <limits>
 
 using namespace Pinetime::Applications;
@@ -144,6 +146,7 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
                     dateTimeController,
                     settingsController,
                     filesystem),
+    petController(filesystem),
     controllers {batteryController,
                  bleController,
                  dateTimeController,
@@ -166,7 +169,8 @@ DisplayApp::DisplayApp(Drivers::St7789& lcd,
                  this,
                  lvgl,
                  nullptr,
-                 nullptr} {
+                 nullptr,
+                 petController} {
 }
 
 void DisplayApp::Start(System::BootErrors error) {
@@ -204,6 +208,10 @@ void DisplayApp::Init() {
   lvgl.Init();
   breatheController.Init();
   lucidController.Init();
+  petController.Init(breatheController.GetStats().totalSessions,
+                     lucidController.GetStats().totalNights,
+                     motionController.NbSteps(),
+                     dateTimeController.Day());
   lastLucidSleeping = lucidController.IsSleeping();
   if (systemTask != nullptr) {
     systemTask->SetLucidSleepActive(lastLucidSleeping);
@@ -478,6 +486,7 @@ void DisplayApp::Refresh() {
         }
         breatheController.FlushPendingSave();
         lucidController.FlushPendingSave();
+        petController.FlushPendingSave();
         Screens::SolarCompass::FlushHaSync(controllers.haService, filesystem);
         if (canReturnToClockOnWake && (xTaskGetTickCount() - sleepEntryTick) >= pdMS_TO_TICKS(60000)) {
           LoadScreen(Apps::Clock, DisplayApp::FullRefreshDirections::None);
@@ -494,6 +503,7 @@ void DisplayApp::Refresh() {
         }
         ApplyBrightness();
         state = States::Running;
+        UpdatePetHooks(true);
         break;
       case Messages::UpdateBleConnection:
         // Only used for recovery firmware
@@ -520,7 +530,12 @@ void DisplayApp::Refresh() {
       }
       case Messages::PomodoroTimerDone: {
         canReturnToClockOnWake = false;
+        const bool wasWork = (pomodoroController.GetPhase() == Controllers::PomodoroController::Phase::Work);
         pomodoroController.OnTimerDone();
+        if (wasWork) {
+          const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
+          petController.OnPomodoroWorkDone(canAccessFlash);
+        }
         if (state != States::Running) {
           PushMessageToSystemTask(System::Messages::GoToRunning);
         }
@@ -535,6 +550,8 @@ void DisplayApp::Refresh() {
       }
       case Messages::CookingTimerDone: {
         if (cookingTimerController.OnTimerDone()) {
+          const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
+          petController.OnCookingTimerDone(canAccessFlash);
           canReturnToClockOnWake = false;
           if (state != States::Running) {
             PushMessageToSystemTask(System::Messages::GoToRunning);
@@ -639,9 +656,6 @@ void DisplayApp::Refresh() {
                 LoadNewScreen(Apps::AtAGlance, DisplayApp::FullRefreshDirections::LeftAnim);
                 break;
               case TouchEvents::DoubleTap:
-                if (lucidController.IsSleeping()) {
-                  PushMessage(Messages::StartSleepMeditation);
-                }
                 PushMessageToSystemTask(System::Messages::GoToSleep);
                 break;
               default:
@@ -683,7 +697,10 @@ void DisplayApp::Refresh() {
         LoadNewScreen(Apps::SysInfo, DisplayApp::FullRefreshDirections::Up);
         break;
       case Messages::ButtonDoubleClicked:
-        if (currentApp != Apps::HomeAssistantMenu) {
+        if (lucidController.IsSleeping()) {
+          PushMessage(Messages::StartSleepMeditation);
+          PushMessageToSystemTask(System::Messages::GoToSleep);
+        } else if (currentApp != Apps::HomeAssistantMenu) {
           LoadNewScreen(Apps::HomeAssistantMenu, DisplayApp::FullRefreshDirections::Up);
         }
         break;
@@ -697,6 +714,9 @@ void DisplayApp::Refresh() {
         break;
       case Messages::Chime:
         motorController.RunForDuration(35);
+        break;
+      case Messages::PetHourlyTick:
+        UpdatePetHooks(true);
         break;
     }
   }
@@ -772,6 +792,86 @@ void DisplayApp::Refresh() {
     if (goal > 0 && steps >= goal && !stepGoalReachedToday) {
       stepGoalReachedToday = true;
       PlayUiDoubleHaptic(22, 100, 36);
+    }
+  }
+
+  UpdatePetHooks(false);
+}
+
+void DisplayApp::UpdatePetHooks(bool forceSim) {
+  const TickType_t now = xTaskGetTickCount();
+  const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
+
+  const bool inGame = (state == States::Running) &&
+                      (currentApp == Apps::Paddle || currentApp == Apps::Twos || currentApp == Apps::Breakout ||
+                       currentApp == Apps::Yahtzee || currentApp == Apps::PacRing || currentApp == Apps::Dino ||
+                       currentApp == Apps::Tabletop);
+  if (inGame) {
+    if (!gameActiveSession) {
+      gameActiveSession = true;
+      gameFirstSliceAwarded = false;
+      gameSliceStartTick = now;
+    } else {
+      const TickType_t sliceTicks = gameFirstSliceAwarded ? pdMS_TO_TICKS(30000) : pdMS_TO_TICKS(15000);
+      if ((now - gameSliceStartTick) >= sliceTicks) {
+        petController.OnGamePlaySlice(!gameFirstSliceAwarded, canAccessFlash);
+        gameFirstSliceAwarded = true;
+        gameSliceStartTick = now;
+      }
+    }
+  } else {
+    gameActiveSession = false;
+  }
+
+  if (!forceSim && (now - lastPetPollTick) < pdMS_TO_TICKS(1000)) {
+    return;
+  }
+  lastPetPollTick = now;
+
+  const auto& breatheSum = breatheController.GetSummary();
+  const auto hrState = heartRateController.State();
+  const bool hrRunning =
+    (hrState != Controllers::HeartRateController::States::Stopped && hrState != Controllers::HeartRateController::States::NotEnoughData);
+  petController.PollSensorsAndSessions(breatheController.GetStats().totalSessions,
+                                       breatheSum.elapsedSeconds,
+                                       breatheSum.calmScore,
+                                       lucidController.GetStats().totalNights,
+                                       lucidController.GetStats().lastSleepMinutes,
+                                       motionController.NbSteps(),
+                                       dateTimeController.Day(),
+                                       heartRateController.HeartRate(),
+                                       hrRunning,
+                                       now,
+                                       canAccessFlash);
+
+  const std::time_t nowSec = std::chrono::system_clock::to_time_t(
+    std::chrono::time_point_cast<std::chrono::system_clock::duration>(dateTimeController.CurrentDateTime()));
+  const uint32_t nowUnix = (nowSec > 0) ? static_cast<uint32_t>(nowSec) : 0u;
+  if (petController.UpdateSimulation(nowUnix, dateTimeController.Hours(), lucidController.IsSleeping(), canAccessFlash)) {
+    char payload[Controllers::NotificationManager::MessageSize];
+    char body[64];
+    std::snprintf(body,
+                  sizeof(body),
+                  "%s needs care!\nFood %u%% Stress %u%%",
+                  Controllers::PetController::SpeciesName(petController.GetSpecies()),
+                  static_cast<unsigned>(petController.GetSave().food),
+                  static_cast<unsigned>(petController.GetSave().stress));
+    static constexpr const char kTitle[] = "Pet in danger!";
+    constexpr size_t tLen = sizeof(kTitle) - 1u;
+    std::memcpy(payload, kTitle, tLen + 1u);
+    const size_t bLen = std::min<size_t>(std::strlen(body), sizeof(payload) - tLen - 2u);
+    std::memcpy(payload + tLen + 1u, body, bLen);
+    payload[tLen + 1u + bLen] = '\0';
+
+    Controllers::NotificationManager::Notification notif(payload, static_cast<uint8_t>(tLen + 1u + bLen + 1u));
+    notif.category = Controllers::NotificationManager::Categories::SimpleAlert;
+    notificationManager.Push(std::move(notif));
+
+    if (settingsController.GetNotificationStatus() == Controllers::Settings::Notification::On && !lucidController.IsSleeping()) {
+      if (state != States::Running) {
+        PushMessageToSystemTask(System::Messages::GoToRunning);
+      }
+      PushMessage(Messages::NewNotification);
     }
   }
 }
@@ -1025,7 +1125,7 @@ void DisplayApp::PushMessage(Messages msg) {
     // Make xQueueSend() non-blocking if the message is a Notification message. We do this to avoid
     // deadlock between SystemTask and DisplayApp when their respective message queues are getting full
     // when a lot of notifications are received on a very short time span.
-    if (msg == Messages::NewNotification) {
+    if (msg == Messages::NewNotification || msg == Messages::PetHourlyTick) {
       timeout = static_cast<TickType_t>(0);
     }
 

@@ -15,6 +15,7 @@ namespace {
     lv_theme_set_act(theme);
   }
 
+#if LV_USE_FILESYSTEM
   lv_fs_res_t lvglOpen(lv_fs_drv_t* drv, void* file_p, const char* path, lv_fs_mode_t /*mode*/) {
     lfs_file_t* file = static_cast<lfs_file_t*>(file_p);
     Pinetime::Controllers::FS* filesys = static_cast<Pinetime::Controllers::FS*>(drv->user_data);
@@ -51,6 +52,7 @@ namespace {
     filesys->FileSeek(file, pos);
     return LV_FS_RES_OK;
   }
+#endif
 }
 
 static void disp_flush(lv_disp_drv_t* disp_drv, const lv_area_t* area, lv_color_t* color_p) {
@@ -116,6 +118,7 @@ void LittleVgl::InitTouchpad() {
 }
 
 void LittleVgl::InitFileSystem() {
+#if LV_USE_FILESYSTEM
   lv_fs_drv_t fs_drv;
   lv_fs_drv_init(&fs_drv);
 
@@ -129,6 +132,9 @@ void LittleVgl::InitFileSystem() {
   fs_drv.user_data = &filesystem;
 
   lv_fs_drv_register(&fs_drv);
+#else
+  (void) filesystem;
+#endif
 }
 
 void LittleVgl::SetFullRefresh(FullRefreshDirections direction) {

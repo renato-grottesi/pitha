@@ -181,13 +181,7 @@ __attribute__((optimize("Os"))) void Stocks::OnEvent(lv_obj_t* /*obj*/, lv_event
 }
 
 __attribute__((optimize("Os"))) void Stocks::DrawEmptyState(const lv_area_t* clipArea) const {
-  DrawFilledRect({4, 2, 235, 29}, clipArea, BentoUi::kBarBg, 8, 1, BentoUi::kBarBorder);
-  DrawTextLeft(10, 2, 29, clipArea, &jetbrains_mono_14, BentoUi::kCyan, "STOCKS");
-  DrawPillBox({174, 6, 230, 25}, clipArea, BentoUi::kSurface2, BentoUi::kBorder, 6, BentoUi::kMuted, "WAIT");
-
-  DrawFilledRect({4, 33, 235, 236}, clipArea, BentoUi::kSurface, 10, 1, BentoUi::kBorder);
-  DrawTextCenter({8, 104, 231, 132}, clipArea, &jetbrains_mono_bold_20, LV_COLOR_WHITE, "No stock data");
-  DrawTextCenter({8, 138, 231, 160}, clipArea, &jetbrains_mono_14, BentoUi::kMuted, "Connect Home Assistant");
+  GameMenu::DrawEmptyDataScreen(clipArea, "STOCKS", "No stock data");
 }
 
 __attribute__((optimize("Os"))) void Stocks::DrawTopBar(const lv_area_t* clipArea) const {

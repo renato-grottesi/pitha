@@ -13,19 +13,14 @@ using CalCtrl = Pinetime::Controllers::CalendarController;
 static_assert(sizeof(Electricity) <= 448, "Electricity must stay lean on FreeRTOS heap");
 
 namespace {
+  using GameMenu::DrawEmptyDataScreen;
   using GameMenu::DrawFilledRect;
+  using GameMenu::DrawHistogram24Card;
   using GameMenu::DrawPillBox;
   using GameMenu::DrawTextCenter;
   using GameMenu::DrawTextLeft;
   using GameMenu::DrawTextRight;
-
-  struct LevelStyle {
-    lv_color_t fg;
-    lv_color_t bg;
-    lv_color_t border;
-    lv_color_t dim;
-    const char* label;
-  };
+  using LevelStyle = GameMenu::HistogramLevelStyle;
 
   constexpr LevelStyle kLevelStyles[5] = {
     {BentoUi::kGreen, BentoUi::kGreenBg, BentoUi::kGreen, LV_COLOR_MAKE(0x15, 0x54, 0x3D), "CHEAP"},
@@ -170,18 +165,13 @@ __attribute__((optimize("Os"))) void Electricity::Refresh() {
 }
 
 __attribute__((optimize("Os"))) bool Electricity::ScrubSparkline(lv_coord_t x, lv_coord_t y) {
-  if (!dataActive || y < 40 || y > 155) {
+  if (!dataActive) {
     return false;
   }
-  int h = (x <= 12) ? 0 : ((static_cast<int>(x) - 12) / 9);
-  h = std::clamp(h, 0, 23);
-  if (selectedHour != static_cast<int8_t>(h)) {
-    selectedHour = static_cast<int8_t>(h);
-    if (canvasObj != nullptr) {
-      lv_obj_invalidate(canvasObj);
-    }
+  if (GameMenu::ScrubHistogramHour(x, y, selectedHour) && canvasObj != nullptr) {
+    lv_obj_invalidate(canvasObj);
   }
-  return true;
+  return y >= 40 && y <= 155;
 }
 
 __attribute__((optimize("Os"))) bool Electricity::OnTouchEvent(TouchEvents event) {
@@ -253,13 +243,7 @@ __attribute__((optimize("Os"))) void Electricity::OnEvent(lv_obj_t* /*obj*/, lv_
 }
 
 __attribute__((optimize("Os"))) void Electricity::DrawEmptyState(const lv_area_t* clipArea) const {
-  DrawFilledRect({4, 3, 235, 33}, clipArea, BentoUi::kBarBg, 8, 1, BentoUi::kBarBorder);
-  DrawTextLeft(11, 3, 33, clipArea, &jetbrains_mono_14, BentoUi::kCyan, "ELECTRICITY");
-  DrawPillBox({165, 7, 230, 29}, clipArea, BentoUi::kSurface2, BentoUi::kBorder, 6, BentoUi::kMuted, "WAIT");
-
-  DrawFilledRect({4, 37, 235, 236}, clipArea, BentoUi::kSurface, 10, 1, BentoUi::kBorder);
-  DrawTextCenter({8, 104, 231, 132}, clipArea, &jetbrains_mono_bold_20, LV_COLOR_WHITE, "No price data");
-  DrawTextCenter({8, 138, 231, 160}, clipArea, &jetbrains_mono_14, BentoUi::kMuted, "Connect Home Assistant");
+  DrawEmptyDataScreen(clipArea, "ELECTRICITY", "No price data");
 }
 
 __attribute__((optimize("Os"))) void Electricity::DrawTopPriceBar(const PowerMeter& m, const lv_area_t* clipArea) const {
@@ -309,23 +293,17 @@ __attribute__((optimize("Os"))) void Electricity::DrawTopPriceBar(const PowerMet
 }
 
 __attribute__((optimize("Os"))) void Electricity::DrawSparklineCard(const PowerMeter& m, const lv_area_t* clipArea) const {
-  DrawFilledRect({4, 37, 235, 155}, clipArea, BentoUi::kSurface, 10, 1, BentoUi::kBorder);
-
-  DrawTextLeft(12,
-               41,
-               55,
-               clipArea,
-               &jetbrains_mono_14,
-               viewingTomorrow ? BentoUi::kIndigo : BentoUi::kCyan,
-               viewingTomorrow ? "< TOMORROW" : "TODAY");
-
   const uint8_t baseV = viewingTomorrow ? 24u : 0u;
+  uint16_t values[24];
+  uint8_t levels[24];
   uint16_t dayMinOre = kUnavailableU16;
   uint16_t dayMaxOre = 0u;
   uint8_t validCount = 0u;
 
   for (uint8_t h = 0; h < 24u; ++h) {
     const uint16_t ore = SlotOre(m, static_cast<uint8_t>(baseV + h));
+    values[h] = ore;
+    levels[h] = SlotLevel(m, static_cast<uint8_t>(baseV + h));
     if (ore != kUnavailableU16) {
       if (validCount == 0u || ore < dayMinOre) {
         dayMinOre = ore;
@@ -337,14 +315,8 @@ __attribute__((optimize("Os"))) void Electricity::DrawSparklineCard(const PowerM
     }
   }
 
-  if (viewingTomorrow && validCount == 0u) {
-    DrawTextCenter({12, 82, 227, 98}, clipArea, &jetbrains_mono_14, BentoUi::kMuted, "Not published yet");
-    DrawTextCenter({12, 104, 227, 120}, clipArea, &jetbrains_mono_14, GameMenu::kColorDim, "Nord Pool ~13:00");
-    return;
-  }
-
+  char rangeBuf[32] = "";
   if (validCount > 0u) {
-    char rangeBuf[32];
     std::snprintf(rangeBuf,
                   sizeof(rangeBuf),
                   "%u.%02u-%u.%02u",
@@ -352,65 +324,19 @@ __attribute__((optimize("Os"))) void Electricity::DrawSparklineCard(const PowerM
                   static_cast<unsigned>(dayMinOre % 100u),
                   static_cast<unsigned>(dayMaxOre / 100u),
                   static_cast<unsigned>(dayMaxOre % 100u));
-    DrawTextRight(228, 41, 55, clipArea, &jetbrains_mono_14, BentoUi::kMuted, rangeBuf);
   }
 
-  const uint32_t scaleMax = std::max<uint32_t>(dayMaxOre, 150u);
-  constexpr lv_coord_t kBarBottom = 136;
-
-  for (uint8_t h = 0; h < 24u; ++h) {
-    const lv_coord_t bx = static_cast<lv_coord_t>(12 + h * 9);
-    const bool isSelected = (selectedHour == static_cast<int8_t>(h));
-    if (isSelected) {
-      DrawFilledRect(
-        {static_cast<lv_coord_t>(bx + 3), 58, static_cast<lv_coord_t>(bx + 3), kBarBottom}, clipArea, BentoUi::kBorder, 0);
-    }
-
-    const uint16_t ore = SlotOre(m, static_cast<uint8_t>(baseV + h));
-    if (ore == kUnavailableU16) {
-      DrawFilledRect({bx, static_cast<lv_coord_t>(kBarBottom - 1), static_cast<lv_coord_t>(bx + 6), kBarBottom},
-                     clipArea,
-                     GameMenu::kColorDim,
-                     0);
-      continue;
-    }
-
-    const auto bh = static_cast<lv_coord_t>(
-      std::clamp<uint32_t>((static_cast<uint32_t>(ore) * 74u + scaleMax / 2u) / scaleMax, 3u, 74u));
-    const auto barTop = static_cast<lv_coord_t>(kBarBottom - bh);
-
-    const LevelStyle& st = StyleForLevel(SlotLevel(m, static_cast<uint8_t>(baseV + h)));
-    const bool isPast = (!viewingTomorrow && h < curHour);
-    const lv_color_t barCol = isPast ? st.dim : st.fg;
-
-    DrawFilledRect({bx, barTop, static_cast<lv_coord_t>(bx + 6), kBarBottom},
-                   clipArea,
-                   barCol,
-                   2,
-                   isSelected ? 1 : 0,
-                   LV_COLOR_WHITE);
-
-    if (!viewingTomorrow && h == curHour) {
-      DrawFilledRect({static_cast<lv_coord_t>(bx + 1),
-                      static_cast<lv_coord_t>(barTop - 6),
-                      static_cast<lv_coord_t>(bx + 4),
-                      static_cast<lv_coord_t>(barTop - 3)},
-                     clipArea,
-                     LV_COLOR_WHITE,
-                     LV_RADIUS_CIRCLE);
-    }
-  }
-
-  static constexpr uint8_t kAxisHours[5] = {0, 6, 12, 18, 23};
-  static constexpr const char* kAxisLabels[5] = {"00", "06", "12", "18", "23"};
-  for (uint8_t i = 0; i < 5u; ++i) {
-    const lv_coord_t bx = static_cast<lv_coord_t>(12 + kAxisHours[i] * 9);
-    DrawTextCenter({static_cast<lv_coord_t>(bx - 6), 139, static_cast<lv_coord_t>(bx + 12), 153},
-                   clipArea,
-                   &jetbrains_mono_14,
-                   BentoUi::kMuted,
-                   kAxisLabels[i]);
-  }
+  DrawHistogram24Card(clipArea,
+                      viewingTomorrow,
+                      curHour,
+                      selectedHour,
+                      values,
+                      levels,
+                      kUnavailableU16,
+                      150u,
+                      kLevelStyles,
+                      rangeBuf,
+                      "Nord Pool ~13:00");
 }
 
 __attribute__((optimize("Os"))) void Electricity::DrawBestWindowCard(const PowerMeter& m, const lv_area_t* clipArea) const {

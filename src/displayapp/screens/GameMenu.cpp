@@ -1,5 +1,7 @@
 #include "displayapp/screens/GameMenu.h"
+#include "displayapp/screens/BentoUi.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -250,5 +252,134 @@ namespace Pinetime::Applications::Screens::GameMenu {
       }
     }
     return -1;
+  }
+
+  __attribute__((optimize("Os"))) void DrawEmptyDataScreen(const lv_area_t* clipArea,
+                                                           const char* title,
+                                                           const char* headline) {
+    DrawFilledRect({4, 3, 235, 33}, clipArea, BentoUi::kBarBg, 8, 1, BentoUi::kBarBorder);
+    DrawTextLeft(11, 3, 33, clipArea, &jetbrains_mono_14, BentoUi::kCyan, title);
+    DrawPillBox({165, 7, 230, 29}, clipArea, BentoUi::kSurface2, BentoUi::kBorder, 6, BentoUi::kMuted, "WAIT");
+
+    DrawFilledRect({4, 37, 235, 236}, clipArea, BentoUi::kSurface, 10, 1, BentoUi::kBorder);
+    DrawTextCenter({8, 104, 231, 132}, clipArea, &jetbrains_mono_bold_20, LV_COLOR_WHITE, headline);
+    DrawTextCenter({8, 138, 231, 160}, clipArea, &jetbrains_mono_14, BentoUi::kMuted, "Connect Home Assistant");
+  }
+
+  __attribute__((optimize("Os"))) bool ScrubHistogramHour(lv_coord_t x, lv_coord_t y, int8_t& selectedHour) {
+    if (y < 40 || y > 155) {
+      return false;
+    }
+    int h = (x <= 12) ? 0 : ((static_cast<int>(x) - 12) / 9);
+    h = std::clamp(h, 0, 23);
+    if (selectedHour != static_cast<int8_t>(h)) {
+      selectedHour = static_cast<int8_t>(h);
+      return true;
+    }
+    return false;
+  }
+
+  __attribute__((optimize("Os"))) void DrawHistogram24Card(const lv_area_t* clipArea,
+                                                           bool viewingTomorrow,
+                                                           uint8_t curHour,
+                                                           int8_t selectedHour,
+                                                           const uint16_t values[24],
+                                                           const uint8_t levels[24],
+                                                           uint16_t unavailableVal,
+                                                           uint16_t minScaleMax,
+                                                           const HistogramLevelStyle styles[5],
+                                                           const char* rightHeader,
+                                                           const char* emptyTomorrowSub) {
+    DrawFilledRect({4, 37, 235, 155}, clipArea, BentoUi::kSurface, 10, 1, BentoUi::kBorder);
+
+    DrawTextLeft(12,
+                 41,
+                 55,
+                 clipArea,
+                 &jetbrains_mono_14,
+                 viewingTomorrow ? BentoUi::kIndigo : BentoUi::kCyan,
+                 viewingTomorrow ? "< TOMORROW" : "TODAY");
+
+    uint16_t dayMax = 0u;
+    uint8_t validCount = 0u;
+    for (uint8_t h = 0; h < 24u; ++h) {
+      const uint16_t v = values[h];
+      if (v != unavailableVal) {
+        if (v > dayMax) {
+          dayMax = v;
+        }
+        ++validCount;
+      }
+    }
+
+    if (viewingTomorrow && validCount == 0u) {
+      DrawTextCenter({12, 82, 227, 98}, clipArea, &jetbrains_mono_14, BentoUi::kMuted, "Not available yet");
+      if (emptyTomorrowSub != nullptr && emptyTomorrowSub[0] != '\0') {
+        DrawTextCenter({12, 104, 227, 120}, clipArea, &jetbrains_mono_14, kColorDim, emptyTomorrowSub);
+      }
+      return;
+    }
+
+    if (validCount > 0u && rightHeader != nullptr && rightHeader[0] != '\0') {
+      DrawTextRight(228, 41, 55, clipArea, &jetbrains_mono_14, BentoUi::kMuted, rightHeader);
+    }
+
+    const uint32_t scaleMax = std::max<uint32_t>(dayMax, minScaleMax);
+    constexpr lv_coord_t kBarBottom = 136;
+
+    for (uint8_t h = 0; h < 24u; ++h) {
+      const lv_coord_t bx = static_cast<lv_coord_t>(12 + h * 9);
+      const bool isSelected = (selectedHour == static_cast<int8_t>(h));
+      if (isSelected) {
+        DrawFilledRect(
+          {static_cast<lv_coord_t>(bx + 3), 58, static_cast<lv_coord_t>(bx + 3), kBarBottom}, clipArea, BentoUi::kBorder, 0);
+      }
+
+      const uint16_t v = values[h];
+      if (v == unavailableVal) {
+        DrawFilledRect({bx, static_cast<lv_coord_t>(kBarBottom - 1), static_cast<lv_coord_t>(bx + 6), kBarBottom},
+                       clipArea,
+                       kColorDim,
+                       0);
+        continue;
+      }
+
+      const auto bh = static_cast<lv_coord_t>(
+        std::clamp<uint32_t>((static_cast<uint32_t>(v) * 74u + scaleMax / 2u) / scaleMax, 3u, 74u));
+      const auto barTop = static_cast<lv_coord_t>(kBarBottom - bh);
+
+      const uint8_t lvl = levels[h];
+      const HistogramLevelStyle& st = (lvl < 4u) ? styles[lvl] : styles[4];
+      const bool isPast = (!viewingTomorrow && h < curHour);
+      const lv_color_t barCol = isPast ? st.dim : st.fg;
+
+      DrawFilledRect({bx, barTop, static_cast<lv_coord_t>(bx + 6), kBarBottom},
+                     clipArea,
+                     barCol,
+                     2,
+                     isSelected ? 1 : 0,
+                     LV_COLOR_WHITE);
+
+      if (!viewingTomorrow && h == curHour) {
+        DrawFilledRect({static_cast<lv_coord_t>(bx + 1),
+                        static_cast<lv_coord_t>(barTop - 6),
+                        static_cast<lv_coord_t>(bx + 4),
+                        static_cast<lv_coord_t>(barTop - 3)},
+                       clipArea,
+                       LV_COLOR_WHITE,
+                       LV_RADIUS_CIRCLE);
+      }
+    }
+
+    static constexpr uint8_t kAxisHours[5] = {0, 6, 12, 18, 23};
+    static constexpr const char* kAxisLabels[5] = {"00", "06", "12", "18", "23"};
+    for (uint8_t i = 0; i < 5u; ++i) {
+      const lv_coord_t bx = static_cast<lv_coord_t>(12 + kAxisHours[i] * 9);
+      DrawTextCenter({static_cast<lv_coord_t>(bx - 6), 139, static_cast<lv_coord_t>(bx + 12), 153},
+                     clipArea,
+                     &jetbrains_mono_14,
+                     BentoUi::kMuted,
+                     kAxisLabels[i]);
+    }
   }
 }

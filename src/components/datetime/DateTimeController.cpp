@@ -1,4 +1,5 @@
 #include "components/datetime/DateTimeController.h"
+#include "components/calendar/CalendarController.h"
 #include <libraries/log/nrf_log.h>
 #include <systemtask/SystemTask.h>
 #include <hal/nrf_rtc.h>
@@ -30,22 +31,17 @@ void DateTime::SetCurrentTime(std::chrono::time_point<std::chrono::system_clock,
 }
 
 void DateTime::SetTime(uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t minute, uint8_t second) {
-  std::tm tm = {
-    /* .tm_sec  = */ second,
-    /* .tm_min  = */ minute,
-    /* .tm_hour = */ hour,
-    /* .tm_mday = */ day,
-    /* .tm_mon  = */ month - 1,
-    /* .tm_year = */ year - 1900,
-  };
-
   NRF_LOG_INFO("%d %d %d ", day, month, year);
   NRF_LOG_INFO("%d %d %d ", hour, minute, second);
 
-  tm.tm_isdst = -1; // Use DST value from local time zone
+  const uint32_t days = CalendarController::DaysFromCivil(year, month, day);
+  const std::time_t epochSec = static_cast<std::time_t>(days) * 86400 +
+                               static_cast<std::time_t>(hour) * 3600 +
+                               static_cast<std::time_t>(minute) * 60 +
+                               static_cast<std::time_t>(second);
 
   xSemaphoreTake(mutex, portMAX_DELAY);
-  currentDateTime = std::chrono::system_clock::from_time_t(std::mktime(&tm));
+  currentDateTime = std::chrono::system_clock::from_time_t(epochSec);
   UpdateTime(previousSystickCounter, true);
   xSemaphoreGive(mutex);
 
@@ -93,7 +89,21 @@ void DateTime::UpdateTime(uint32_t systickCounter, bool forceUpdate) {
   uptime += std::chrono::seconds(correctedDelta);
 
   std::time_t currentTime = std::chrono::system_clock::to_time_t(currentDateTime);
-  localTime = *std::localtime(&currentTime);
+  const uint32_t totalSec = (currentTime > 0) ? static_cast<uint32_t>(currentTime) : 0u;
+  const uint32_t epochDay = totalSec / 86400u;
+  const uint32_t secOfDay = totalSec % 86400u;
+  uint16_t y = 1970;
+  uint8_t m = 1;
+  uint8_t d = 1;
+  CalendarController::CivilFromDays(epochDay, y, m, d);
+  this->year = y;
+  this->month = static_cast<Months>(m);
+  this->day = d;
+  this->dayOfWeek = static_cast<Days>(CalendarController::DayOfWeekMon0(epochDay) + 1u);
+  this->dayOfYear = static_cast<uint16_t>(epochDay - CalendarController::DaysFromCivil(y, 1, 1) + 1u);
+  this->hour = static_cast<uint8_t>(secOfDay / 3600u);
+  this->minute = static_cast<uint8_t>((secOfDay % 3600u) / 60u);
+  this->second = static_cast<uint8_t>(secOfDay % 60u);
 
   auto minute = Minutes();
   auto hour = Hours();

@@ -21,15 +21,19 @@ static lv_style_t style_bg;
 static lv_style_t style_box;
 static lv_style_t style_btn;
 static lv_style_t style_label_white;
+#if LV_USE_IMG
 static lv_style_t style_icon;
+#endif
 static lv_style_t style_bar_indic;
 static lv_style_t style_slider_knob;
 static lv_style_t style_scrollbar;
 #if LV_USE_LIST
 static lv_style_t style_list_btn;
 #endif
+#if LV_USE_DROPDOWN
 static lv_style_t style_ddlist_list;
 static lv_style_t style_ddlist_selected;
+#endif
 static lv_style_t style_sw_bg;
 static lv_style_t style_sw_indic;
 static lv_style_t style_sw_knob;
@@ -87,8 +91,10 @@ static void basic_init() {
   lv_style_set_pad_all(&style_btn, LV_STATE_DEFAULT, LV_DPX(20));
   lv_style_set_pad_inner(&style_btn, LV_STATE_DEFAULT, LV_DPX(15));
 
+#if LV_USE_IMG
   style_init_reset(&style_icon);
   lv_style_set_text_color(&style_icon, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+#endif
 
   style_init_reset(&style_bar_indic);
   lv_style_set_bg_opa(&style_bar_indic, LV_STATE_DEFAULT, LV_OPA_COVER);
@@ -116,6 +122,7 @@ static void basic_init() {
   lv_style_set_pad_inner(&style_list_btn, LV_STATE_DEFAULT, LV_HOR_RES / 50);
 #endif
 
+#if LV_USE_DROPDOWN
   style_init_reset(&style_ddlist_list);
   // Causes lag unfortunately, so we'll have to live with the selected item overflowing the corner
   // lv_style_set_clip_corner(&style_ddlist_list, LV_STATE_DEFAULT, true);
@@ -126,6 +133,7 @@ static void basic_init() {
   style_init_reset(&style_ddlist_selected);
   lv_style_set_bg_opa(&style_ddlist_selected, LV_STATE_DEFAULT, LV_OPA_COVER);
   lv_style_set_bg_color(&style_ddlist_selected, LV_STATE_DEFAULT, Colors::bg);
+#endif
 
   style_init_reset(&style_sw_bg);
   lv_style_set_bg_opa(&style_sw_bg, LV_STATE_DEFAULT, LV_OPA_COVER);
@@ -215,8 +223,10 @@ static void basic_init() {
 
   lv_style_reset(&style_cb_bullet);
   lv_style_set_radius(&style_cb_bullet, LV_STATE_DEFAULT, LV_DPX(4));
+#if LV_USE_PATTERN
   lv_style_set_pattern_image(&style_cb_bullet, LV_STATE_CHECKED, LV_SYMBOL_OK);
   lv_style_set_pattern_recolor(&style_cb_bullet, LV_STATE_CHECKED, LV_COLOR_WHITE);
+#endif
   lv_style_set_pad_all(&style_cb_bullet, LV_STATE_DEFAULT, LV_DPX(8));
 }
 
@@ -301,11 +311,13 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       _lv_style_list_add_style(list, &style_bar_indic);
       break;
 
+#if LV_USE_IMG
     case LV_THEME_IMAGE:
       lv_obj_clean_style_list(obj, LV_IMG_PART_MAIN);
       list = lv_obj_get_style_list(obj, LV_IMG_PART_MAIN);
       _lv_style_list_add_style(list, &style_icon);
       break;
+#endif
 
     case LV_THEME_LABEL:
       lv_obj_clean_style_list(obj, LV_LABEL_PART_MAIN);
@@ -375,6 +387,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       _lv_style_list_add_style(list, &style_sw_knob);
       break;
 
+#if LV_USE_DROPDOWN
     case LV_THEME_DROPDOWN:
       lv_obj_clean_style_list(obj, LV_DROPDOWN_PART_MAIN);
       list = lv_obj_get_style_list(obj, LV_DROPDOWN_PART_MAIN);
@@ -393,6 +406,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       list = lv_obj_get_style_list(obj, LV_DROPDOWN_PART_SCROLLBAR);
       _lv_style_list_add_style(list, &style_scrollbar);
       break;
+#endif
 
     case LV_THEME_TABLE: {
       list = lv_obj_get_style_list(obj, LV_TABLE_PART_BG);

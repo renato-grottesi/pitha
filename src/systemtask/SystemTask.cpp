@@ -16,7 +16,11 @@
 #include "drivers/PinMap.h"
 #include "main.h"
 #include "BootErrors.h"
+#ifndef PINETIME_IS_RECOVERY
+  #include "displayapp/screens/UvIndex.h"
+#endif
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -175,6 +179,7 @@ void SystemTask::Work() {
 #ifndef PINETIME_IS_RECOVERY
   calendarController.Init();
   calendarController.ReloadFromFlash(CurrentLocalEpoch());
+  ReloadUvWithSpiGuard();
 #endif
 
   displayApp.Register(this);
@@ -281,6 +286,9 @@ void SystemTask::Work() {
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::AlarmTriggered);
           break;
         case Messages::BleConnected:
+#ifndef PINETIME_IS_RECOVERY
+          uvDisconnectedMinutes = 0;
+#endif
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::NotifyDeviceActivity);
           break;
         case Messages::BleFirmwareUpdateStarted:
@@ -320,6 +328,9 @@ void SystemTask::Work() {
             ReloadCalendarWithSpiGuard();
             lastCalCheckMinute = 0xFF;
           }
+          if (fsTransferDepth == 0 && uvDirty.exchange(false, std::memory_order_acq_rel)) {
+            ReloadUvWithSpiGuard();
+          }
 #endif
           if (fsTransferDepth == 0 && fsFlashAwake.load(std::memory_order_relaxed)) {
             fsFlashAwake.store(false, std::memory_order_release);
@@ -341,12 +352,6 @@ void SystemTask::Work() {
           } else {
             // If asleep, check for touch panel wake triggers
             auto gesture = touchHandler.GestureGet();
-#ifndef PINETIME_IS_RECOVERY
-            if (lucidSleepActive.load(std::memory_order_acquire) && gesture == Pinetime::Applications::TouchEvents::DoubleTap) {
-              displayApp.PushMessage(Pinetime::Applications::Display::Messages::StartSleepMeditation);
-              break;
-            }
-#endif
             if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
                 gesture != Pinetime::Applications::TouchEvents::None &&
                 ((gesture == Pinetime::Applications::TouchEvents::DoubleTap &&
@@ -363,8 +368,9 @@ void SystemTask::Work() {
             action = buttonHandler.HandleEvent(Controllers::ButtonHandler::Events::Release);
           } else {
             action = buttonHandler.HandleEvent(Controllers::ButtonHandler::Events::Press);
-            // This is for faster wakeup, sacrificing special longpress and doubleclick handling while sleeping
-            if (IsSleeping()) {
+            // Fast wakeup while sleeping, except during Lucid sleep tracking where double-pressing
+            // the button starts a 4m meditation in the dark without waking the screen.
+            if (IsSleeping() && !lucidSleepActive.load(std::memory_order_acquire)) {
               fastWakeUpDone = true;
               GoToRunning();
               break;
@@ -401,9 +407,8 @@ void SystemTask::Work() {
             }
           }
 
-          // Double Tap needs the touch screen to be in normal mode (also kept awake during Lucid sleep tracking)
-          if (!settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::DoubleTap) &&
-              !lucidSleepActive.load(std::memory_order_acquire)) {
+          // Double Tap needs the touch screen to be in normal mode
+          if (!settingsController.isWakeUpModeOn(Pinetime::Controllers::Settings::WakeUpMode::DoubleTap)) {
             touchPanel.Sleep();
           }
 
@@ -422,6 +427,9 @@ void SystemTask::Work() {
 #endif
           break;
         case Messages::OnNewHour:
+#ifndef PINETIME_IS_RECOVERY
+          displayApp.PushMessage(Pinetime::Applications::Display::Messages::PetHourlyTick);
+#endif
           using Pinetime::Controllers::AlarmController;
           if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
               settingsController.GetChimeOption() == Controllers::Settings::ChimesOption::Hours && !alarmController.IsAlerting()) {
@@ -430,6 +438,9 @@ void SystemTask::Work() {
           }
           break;
         case Messages::OnNewHalfHour:
+#ifndef PINETIME_IS_RECOVERY
+          displayApp.PushMessage(Pinetime::Applications::Display::Messages::PetHourlyTick);
+#endif
           using Pinetime::Controllers::AlarmController;
           if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
               settingsController.GetChimeOption() == Controllers::Settings::ChimesOption::HalfHours && !alarmController.IsAlerting()) {
@@ -473,6 +484,7 @@ void SystemTask::Work() {
         if (curMinute != lastCalCheckMinute) {
           lastCalCheckMinute = curMinute;
           CheckCalendarReminders();
+          CheckUvOutdoorAlert();
         }
       }
 #endif
@@ -573,13 +585,27 @@ void SystemTask::UpdateMotion() {
 }
 
 void SystemTask::HandleButtonAction(Controllers::ButtonActions action) {
+  using Actions = Controllers::ButtonActions;
+
   if (IsSleeping()) {
+#ifndef PINETIME_IS_RECOVERY
+    if (lucidSleepActive.load(std::memory_order_acquire)) {
+      if (action == Actions::None) {
+        return;
+      }
+      if (action == Actions::DoubleClick) {
+        fastWakeUpDone = false;
+        displayApp.PushMessage(Applications::Display::Messages::StartSleepMeditation);
+        return;
+      }
+      fastWakeUpDone = false;
+      GoToRunning();
+    }
+#endif
     return;
   }
 
   displayApp.PushMessage(Pinetime::Applications::Display::Messages::NotifyDeviceActivity);
-
-  using Actions = Controllers::ButtonActions;
 
   switch (action) {
     case Actions::Click:
@@ -657,6 +683,176 @@ void SystemTask::CheckCalendarReminders() {
   if (calendarController.NeedsDiskRefill()) {
     ReloadCalendarWithSpiGuard();
   }
+}
+
+__attribute__((optimize("Os"))) void SystemTask::ReloadUvWithSpiGuard() {
+  using Pinetime::Applications::Screens::UvIndex;
+  const bool needWakeSpi = (state == SystemTaskState::Sleeping && !fsFlashAwake.load(std::memory_order_relaxed));
+  if (needWakeSpi) {
+    spi.Wakeup();
+    spiNorFlash.Wakeup();
+  }
+
+  UvIndex::UvFile candidate {};
+  bool ok = false;
+  lfs_file_t file {};
+  if (fs.FileOpen(&file, UvIndex::kUvPath, LFS_O_RDONLY) == LFS_ERR_OK) {
+    const int n = fs.FileRead(&file, reinterpret_cast<uint8_t*>(&candidate), sizeof(candidate));
+    fs.FileClose(&file);
+    if (n == static_cast<int>(sizeof(candidate)) && candidate.hdr.magic == UvIndex::kUvMagic &&
+        candidate.hdr.version == UvIndex::kUvVersion) {
+      const uint32_t crc = Controllers::CalendarController::Crc32Update(
+        0u, reinterpret_cast<const uint8_t*>(&candidate.data), sizeof(candidate.data));
+      if (crc == candidate.hdr.payloadCrc32) {
+        uvTodayEpochDay = candidate.hdr.todayEpochDay;
+        std::memcpy(uvHourlyTenths, candidate.data.uvTenths, sizeof(uvHourlyTenths));
+        uvCacheValid = true;
+        ok = true;
+      }
+    }
+  }
+  if (!ok && !uvCacheValid) {
+    std::memset(uvHourlyTenths, UvIndex::kUnavailableU8, sizeof(uvHourlyTenths));
+  }
+
+  if (needWakeSpi) {
+    if (BootloaderVersion::IsValid()) {
+      spiNorFlash.Sleep();
+    }
+    spi.Sleep();
+  }
+}
+
+__attribute__((optimize("Os"))) void SystemTask::CheckUvOutdoorAlert() {
+  using Pinetime::Applications::Screens::UvIndex;
+
+  if (bleController.IsConnected()) {
+    uvDisconnectedMinutes = 0;
+    if (uvConnectedMinutes < 255u) {
+      ++uvConnectedMinutes;
+    }
+    // Re-arm once genuinely back home on BLE (>= 2 min connected, ignoring brief fringe reconnects)
+    if (uvConnectedMinutes >= 2u) {
+      uvAlertFiredForDisconnect = false;
+    }
+    return;
+  }
+
+  uvConnectedMinutes = 0;
+  if (uvDisconnectedMinutes < 255u) {
+    ++uvDisconnectedMinutes;
+  }
+  // Wait ~2-3 min after BT loss (avoids brief indoor BLE blips) and fire at most once per BT interruption
+  if (uvDisconnectedMinutes < 3u || uvAlertFiredForDisconnect || !uvCacheValid) {
+    return;
+  }
+
+  const uint32_t curDay = CurrentStepsEpochDay();
+  if (curDay == 0u) {
+    return;
+  }
+  uint8_t dayBase = 0u;
+  if (curDay == uvTodayEpochDay) {
+    dayBase = 0u;
+  } else if (curDay == uvTodayEpochDay + 1u) {
+    dayBase = 24u;
+  } else {
+    return;
+  }
+
+  const uint8_t curH = static_cast<uint8_t>(dateTimeController.Hours() % 24u);
+  const uint8_t curUv = uvHourlyTenths[dayBase + curH];
+  if (curUv == UvIndex::kUnavailableU8 || curUv < UvIndex::kAlertThresholdTenths) {
+    return;
+  }
+
+  uvAlertFiredForDisconnect = true;
+
+  uint8_t firstHigh = curH;
+  uint8_t lastHigh = curH;
+  uint8_t peakUv = curUv;
+  bool foundFirst = false;
+  for (uint8_t h = curH; h < 24u; ++h) {
+    const uint8_t u = uvHourlyTenths[dayBase + h];
+    if (u == UvIndex::kUnavailableU8) {
+      continue;
+    }
+    if (u > peakUv) {
+      peakUv = u;
+    }
+    if (u >= UvIndex::kAlertThresholdTenths) {
+      if (!foundFirst) {
+        firstHigh = h;
+        foundFirst = true;
+      }
+      lastHigh = h;
+    }
+  }
+
+  const char* sev = (curUv >= 80u) ? "Extreme" : ((curUv >= 60u) ? "High" : "Mod");
+  char titleBuf[28];
+  std::snprintf(titleBuf,
+                sizeof(titleBuf),
+                "UV %u.%u (%s)",
+                static_cast<unsigned>(curUv / 10u),
+                static_cast<unsigned>(curUv % 10u),
+                sev);
+
+  char bodyBuf[56];
+  std::snprintf(bodyBuf,
+                sizeof(bodyBuf),
+                "Sun %02u:00-%02u:00\nPeak UV %u.%u",
+                static_cast<unsigned>(firstHigh),
+                static_cast<unsigned>((lastHigh + 1u) % 24u),
+                static_cast<unsigned>(peakUv / 10u),
+                static_cast<unsigned>(peakUv % 10u));
+
+  char payload[Controllers::NotificationManager::MessageSize];
+  const size_t tLen = std::min<size_t>(std::strlen(titleBuf), 26u);
+  std::memcpy(payload, titleBuf, tLen);
+  payload[tLen] = '\0';
+  const size_t maxBody = (Controllers::NotificationManager::MessageSize - 2u) - tLen;
+  const size_t bLen = std::min<size_t>(std::strlen(bodyBuf), maxBody);
+  std::memcpy(payload + tLen + 1u, bodyBuf, bLen);
+  const auto totalSize = static_cast<uint8_t>(tLen + 1u + bLen + 1u);
+
+  Controllers::NotificationManager::Notification notif(payload, totalSize);
+  notif.category = Controllers::NotificationManager::Categories::SimpleAlert;
+  notificationManager.Push(std::move(notif));
+
+  if (settingsController.GetNotificationStatus() == Pinetime::Controllers::Settings::Notification::On &&
+      !lucidSleepActive.load(std::memory_order_acquire)) {
+    if (IsSleeping()) {
+      GoToRunning();
+    }
+    displayApp.PushMessage(Pinetime::Applications::Display::Messages::NewNotification);
+  }
+}
+
+uint8_t SystemTask::GetCurrentUvTenths() const {
+#ifndef PINETIME_IS_RECOVERY
+  using Pinetime::Applications::Screens::UvIndex;
+  if (!uvCacheValid) {
+    return 0u;
+  }
+  const uint32_t curDay = CurrentStepsEpochDay();
+  if (curDay == 0u) {
+    return 0u;
+  }
+  uint8_t dayBase = 0u;
+  if (curDay == uvTodayEpochDay) {
+    dayBase = 0u;
+  } else if (curDay == uvTodayEpochDay + 1u) {
+    dayBase = 24u;
+  } else {
+    return 0u;
+  }
+  const uint8_t curH = static_cast<uint8_t>(dateTimeController.Hours() % 24u);
+  const uint8_t val = uvHourlyTenths[dayBase + curH];
+  return (val == UvIndex::kUnavailableU8) ? 0u : val;
+#else
+  return 0u;
+#endif
 }
 
 uint32_t SystemTask::CurrentStepsEpochDay() const {

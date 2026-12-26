@@ -108,6 +108,9 @@ uint8_t CalendarController::DayOfWeekMon0(uint32_t epochDay) {
 }
 
 uint8_t CalendarController::IsoWeekNumber(uint32_t epochDay) {
+  if (epochDay < 4u) {
+    return 1u;
+  }
   const uint32_t mon = epochDay - DayOfWeekMon0(epochDay);
   const uint32_t thu = mon + 3u;
   uint16_t y = 0;

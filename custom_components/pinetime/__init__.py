@@ -75,6 +75,9 @@ from .const import (
     STOCKS_SYNC_INTERVAL_SECONDS,
     TV_MOVIE_SCENE_CODE,
     TV_REMOTE_COMMANDS,
+    UV_DAT_PATH,
+    UV_SYNC_INTERVAL_SECONDS,
+    TAMA_RES_DAT_PATH,
     LIGHT_NAMES,
     SWITCH_NAMES,
     TEMP_DEFAULT_NAMES,
@@ -92,6 +95,8 @@ from .metrics import (
     pack_calendar_dat,
     pack_power_dat,
     pack_stocks_dat,
+    pack_tama_res_dat,
+    pack_uv_dat,
     parse_breathe_dat,
     parse_calendar_header_dat,
     parse_lucid_header_dat,
@@ -99,6 +104,8 @@ from .metrics import (
     parse_power_header_dat,
     parse_steps_dat,
     parse_stocks_header_dat,
+    parse_tama_res_header_dat,
+    parse_uv_header_dat,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -278,6 +285,8 @@ class PineTimeCoordinator:
         self._calendar_sync_lock = asyncio.Lock()
         self._power_sync_lock = asyncio.Lock()
         self._stocks_sync_lock = asyncio.Lock()
+        self._uv_sync_lock = asyncio.Lock()
+        self._tama_sync_lock = asyncio.Lock()
         self._fs_rx_queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._connect_task: asyncio.Task[None] | None = None
         self._Stopping = False
@@ -296,6 +305,9 @@ class PineTimeCoordinator:
         self._last_power_sync_monotonic: float = 0.0
         self._last_stocks_key: tuple[int, int] | None = None
         self._last_stocks_sync_monotonic: float = 0.0
+        self._last_uv_key: tuple[int, int] | None = None
+        self._last_uv_sync_monotonic: float = 0.0
+        self._last_tama_res_crc: int | None = None
 
         # Auto Away presence state (persisted in _metrics_store)
         self.auto_away_enabled: bool = True
@@ -439,6 +451,13 @@ class PineTimeCoordinator:
                 self.hass.async_create_task(
                     self.async_sync_stocks_to_watch(force=False)
                 )
+            if (
+                now_mono - self._last_uv_sync_monotonic
+                >= UV_SYNC_INTERVAL_SECONDS
+            ):
+                self.hass.async_create_task(
+                    self.async_sync_uv_to_watch(force=False)
+                )
 
     async def async_stop(self) -> None:
         """Disconnect and clean up callbacks."""
@@ -488,15 +507,17 @@ class PineTimeCoordinator:
         self._last_calendar_crc = None
         self._last_power_key = None
         self._last_stocks_key = None
+        self._last_uv_key = None
         await self.async_sync_all_to_watch(force=True)
         if self._client and self._client.is_connected:
             self.hass.async_create_task(self._async_reload_fs_sync())
 
     async def _async_reload_fs_sync(self) -> None:
-        """Re-sync LittleFS calendar, electricity, and stock data after options change."""
+        """Re-sync LittleFS calendar, electricity, stock, and UV data after options change."""
         await self.async_sync_calendar_to_watch(force=False)
         await self.async_sync_power_to_watch(force=False)
         await self.async_sync_stocks_to_watch(force=False)
+        await self.async_sync_uv_to_watch(force=False)
 
     def _setup_entity_tracking(self) -> None:
         """Track state changes of linked Home Assistant entities."""
@@ -2019,11 +2040,13 @@ class PineTimeCoordinator:
                         pass
 
     async def _async_post_connect_fs_sync(self) -> None:
-        """Sequentially pull LittleFS health metrics, then push offline /calendar.dat, /power.dat, and /stocks.dat."""
+        """Sequentially pull LittleFS health metrics, then push offline LittleFS data & Tamagotchi sprites."""
         await self.async_sync_metrics_from_watch()
+        await self.async_sync_tama_res_to_watch(force=False)
         await self.async_sync_calendar_to_watch(force=False)
         await self.async_sync_power_to_watch(force=False)
         await self.async_sync_stocks_to_watch(force=False)
+        await self.async_sync_uv_to_watch(force=False)
 
     def _resolve_calendar_entities(self) -> list[str]:
         """Return configured calendar_entities, or all active calendar.* states if unset."""
@@ -2809,6 +2832,233 @@ class PineTimeCoordinator:
 
             _LOGGER.warning(
                 "Failed to write %s to PineTime %s", STOCKS_DAT_PATH, self.address
+            )
+            return False
+
+    async def _async_fetch_open_meteo_uv(
+        self, today_date: date
+    ) -> tuple[list[float | None], list[float | None]] | None:
+        """Fetch 48h hourly UV + clear-sky UV from Open-Meteo using HA's runtime coordinates (never logs coordinates)."""
+        lat_raw = getattr(self.hass.config, "latitude", None)
+        lon_raw = getattr(self.hass.config, "longitude", None)
+        if lat_raw is None or lon_raw is None:
+            return None
+        try:
+            lat = round(float(lat_raw), 2)
+            lon = round(float(lon_raw), 2)
+        except (ValueError, TypeError):
+            return None
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            return None
+
+        url = (
+            f"https://api.open-meteo.com/v1/forecast?"
+            f"latitude={lat:.2f}&longitude={lon:.2f}"
+            f"&hourly=uv_index,uv_index_clear_sky&forecast_days=3&timezone=auto"
+        )
+        session = async_get_clientsession(self.hass)
+        try:
+            async with session.get(
+                url,
+                headers={"User-Agent": "HomeAssistant-PineTime/1.0"},
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
+                if resp.status != 200:
+                    _LOGGER.debug("Open-Meteo UV returned HTTP %d", resp.status)
+                    return None
+                payload = await resp.json()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Open-Meteo UV request failed (%s)", type(err).__name__)
+            return None
+
+        if not isinstance(payload, dict):
+            return None
+        hourly = payload.get("hourly")
+        if not isinstance(hourly, dict):
+            return None
+        times = hourly.get("time")
+        uv_raw = hourly.get("uv_index")
+        clr_raw = hourly.get("uv_index_clear_sky")
+        if not isinstance(times, list) or not isinstance(uv_raw, list):
+            return None
+
+        uv_slots: list[float | None] = [None] * 48
+        clr_slots: list[float | None] = [None] * 48
+        for idx, t_str in enumerate(times):
+            if not isinstance(t_str, str) or idx >= len(uv_raw):
+                continue
+            try:
+                dt_naive = datetime.fromisoformat(t_str)
+            except ValueError:
+                parsed = dt_util.parse_datetime(t_str)
+                if parsed is None:
+                    continue
+                dt_naive = dt_util.as_local(parsed).replace(tzinfo=None)
+            day_off = (dt_naive.date() - today_date).days
+            if day_off not in (0, 1):
+                continue
+            slot = day_off * 24 + dt_naive.hour
+            if 0 <= slot < 48:
+                try:
+                    if uv_raw[idx] is not None:
+                        uv_slots[slot] = max(0.0, float(uv_raw[idx]))
+                except (ValueError, TypeError):
+                    pass
+                if isinstance(clr_raw, list) and idx < len(clr_raw) and clr_raw[idx] is not None:
+                    try:
+                        clr_slots[slot] = max(0.0, float(clr_raw[idx]))
+                    except (ValueError, TypeError):
+                        pass
+
+        if not any(v is not None for v in uv_slots):
+            return None
+        return uv_slots, clr_slots
+
+    async def async_sync_uv_to_watch(self, force: bool = False) -> bool:
+        """Fetch 48h hourly UV index and sync 112 B /uv.dat when changed."""
+        if self._Stopping or self._uv_sync_lock.locked():
+            return False
+        client = self._client
+        if not client or not client.is_connected:
+            return False
+
+        async with self._uv_sync_lock:
+            if self._Stopping or not self._client or not self._client.is_connected:
+                return False
+
+            now_local = dt_util.now()
+            today_date = now_local.date()
+            today_epoch_day = (today_date - date(1970, 1, 1)).days
+
+            fetched = await self._async_fetch_open_meteo_uv(today_date)
+            if fetched is not None:
+                uv_slots, clr_slots = fetched
+            else:
+                uv_slots = [None] * 48
+                clr_slots = [None] * 48
+                w_ent = self.entry.options.get("weather_entity")
+                w_state = (
+                    self.hass.states.get(w_ent)
+                    if isinstance(w_ent, str) and w_ent
+                    else None
+                )
+                if w_state is None:
+                    all_w = self.hass.states.async_all("weather")
+                    w_state = all_w[0] if all_w else None
+                if w_state is not None:
+                    uv_attr = w_state.attributes.get("uv_index")
+                    if uv_attr is not None:
+                        try:
+                            val = max(0.0, float(uv_attr))
+                            uv_slots[now_local.hour] = val
+                            clr_slots[now_local.hour] = val
+                        except (ValueError, TypeError):
+                            pass
+
+            if not any(v is not None for v in uv_slots):
+                self._last_uv_sync_monotonic = (
+                    time.monotonic() - UV_SYNC_INTERVAL_SECONDS + 120.0
+                )
+                _LOGGER.warning(
+                    "No UV forecast data available yet; retrying in 120s"
+                )
+                return False
+
+            uv_bytes, payload_crc32 = pack_uv_dat(
+                uv_slots, clr_slots, today_epoch_day
+            )
+            cache_key = (today_epoch_day, payload_crc32)
+
+            if not force and self._last_uv_key == cache_key:
+                self._last_uv_sync_monotonic = time.monotonic()
+                return True
+
+            if not force and self._last_uv_key is None:
+                hdr_res = await self.async_read_watch_file_header(
+                    UV_DAT_PATH, max_bytes=16
+                )
+                if hdr_res is not None:
+                    hdr_raw, watch_totallen = hdr_res
+                    hdr_parsed = parse_uv_header_dat(hdr_raw)
+                    if (
+                        hdr_parsed is not None
+                        and watch_totallen == len(uv_bytes)
+                        and hdr_parsed["today_epoch_day"] == today_epoch_day
+                        and hdr_parsed["payload_crc32"] == payload_crc32
+                    ):
+                        self._last_uv_key = cache_key
+                        self._last_uv_sync_monotonic = time.monotonic()
+                        _LOGGER.debug(
+                            "PineTime /uv.dat already current (day=%d, crc=0x%08x)",
+                            today_epoch_day,
+                            payload_crc32,
+                        )
+                        return True
+
+            if await self._async_fs_write_file(UV_DAT_PATH, uv_bytes):
+                self._last_uv_key = cache_key
+                self._last_uv_sync_monotonic = time.monotonic()
+                _LOGGER.info(
+                    "Synced 48h UV forecast (%d B, day=%d, crc=0x%08x) to PineTime %s",
+                    len(uv_bytes),
+                    today_epoch_day,
+                    payload_crc32,
+                    self.address,
+                )
+                return True
+
+            _LOGGER.warning(
+                "Failed to write %s to PineTime %s", UV_DAT_PATH, self.address
+            )
+            return False
+
+    async def async_sync_tama_res_to_watch(self, force: bool = False) -> bool:
+        """Ensure /tama_res.dat (6-species Tamagotchi sprite pack) is present and current on LittleFS."""
+        if self._Stopping or self._tama_sync_lock.locked():
+            return False
+        client = self._client
+        if not client or not client.is_connected:
+            return False
+
+        async with self._tama_sync_lock:
+            if self._Stopping or not self._client or not self._client.is_connected:
+                return False
+
+            tama_bytes, payload_crc32 = pack_tama_res_dat()
+            if not force and self._last_tama_res_crc == payload_crc32:
+                return True
+
+            if not force and self._last_tama_res_crc is None:
+                hdr_res = await self.async_read_watch_file_header(
+                    TAMA_RES_DAT_PATH, max_bytes=16
+                )
+                if hdr_res is not None:
+                    hdr_raw, watch_totallen = hdr_res
+                    hdr_parsed = parse_tama_res_header_dat(hdr_raw)
+                    if (
+                        hdr_parsed is not None
+                        and watch_totallen == len(tama_bytes)
+                        and hdr_parsed["payload_crc32"] == payload_crc32
+                    ):
+                        self._last_tama_res_crc = payload_crc32
+                        _LOGGER.debug(
+                            "PineTime /tama_res.dat already current (crc=0x%08x)",
+                            payload_crc32,
+                        )
+                        return True
+
+            if await self._async_fs_write_file(TAMA_RES_DAT_PATH, tama_bytes):
+                self._last_tama_res_crc = payload_crc32
+                _LOGGER.info(
+                    "Synced Tamagotchi sprite pack (%d B, crc=0x%08x) to PineTime %s",
+                    len(tama_bytes),
+                    payload_crc32,
+                    self.address,
+                )
+                return True
+
+            _LOGGER.warning(
+                "Failed to write %s to PineTime %s", TAMA_RES_DAT_PATH, self.address
             )
             return False
 

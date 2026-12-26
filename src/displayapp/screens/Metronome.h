@@ -31,7 +31,7 @@ namespace Pinetime {
         bool allowExit = false;
 
         lv_obj_t *bpmArc, *bpmTap, *bpmValue;
-        lv_obj_t *bpbDropdown, *currentBpbText;
+        lv_obj_t *bpbBtn, *currentBpbText;
         lv_obj_t* playPause;
         lv_obj_t* lblPlayPause;
 

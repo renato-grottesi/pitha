@@ -85,4 +85,27 @@ namespace Pinetime::Applications::Screens::GameMenu {
   lv_area_t LevelTileArea(uint8_t idx);
   void DrawLevelSelect(const lv_area_t* clipArea, uint8_t unlockedLevels, uint32_t highScore);
   int8_t HitTestLevelSelect(lv_coord_t x, lv_coord_t y, uint8_t unlockedLevels);
+
+  // Shared 48h Bento histogram & empty-state helpers (Electricity + UvIndex + Stocks)
+  struct HistogramLevelStyle {
+    lv_color_t fg;
+    lv_color_t bg;
+    lv_color_t border;
+    lv_color_t dim;
+    const char* label;
+  };
+
+  void DrawEmptyDataScreen(const lv_area_t* clipArea, const char* title, const char* headline);
+  bool ScrubHistogramHour(lv_coord_t x, lv_coord_t y, int8_t& selectedHour);
+  void DrawHistogram24Card(const lv_area_t* clipArea,
+                           bool viewingTomorrow,
+                           uint8_t curHour,
+                           int8_t selectedHour,
+                           const uint16_t values[24],
+                           const uint8_t levels[24],
+                           uint16_t unavailableVal,
+                           uint16_t minScaleMax,
+                           const HistogramLevelStyle styles[5],
+                           const char* rightHeader,
+                           const char* emptyTomorrowSub);
 }
