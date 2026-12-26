@@ -242,7 +242,7 @@ __attribute__((optimize("Os"))) WatchFaceLights::WatchFaceLights(Controllers::Da
   taskRefresh = lv_task_create(RefreshTaskCallback, 50, LV_TASK_PRIO_LOW, this);
 }
 
-WatchFaceLights::~WatchFaceLights() {
+__attribute__((optimize("Os"))) WatchFaceLights::~WatchFaceLights() {
   lv_task_del(taskRefresh);
 
   lv_style_reset(&hourLineStyle);

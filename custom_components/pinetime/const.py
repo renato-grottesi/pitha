@@ -48,6 +48,15 @@ CALENDAR_SYNC_INTERVAL_SECONDS = 1800
 CALENDAR_DAT_PATH = "/calendar.dat"
 POWER_SYNC_INTERVAL_SECONDS = 1800
 POWER_DAT_PATH = "/power.dat"
+STOCKS_SYNC_INTERVAL_SECONDS = 1800
+STOCKS_DAT_PATH = "/stocks.dat"
+DEFAULT_STOCK_WATCHLIST: tuple[tuple[str, str, str], ...] = (
+    ("GOOGL", "GOOG", "Google"),
+    ("ARM", "ARM", "Arm"),
+    ("NVDA", "NVDA", "Nvidia"),
+    ("AAPL", "AAPL", "Apple"),
+    ("MSFT", "MSFT", "Microsoft"),
+)
 
 # Maps Home Assistant weather condition strings to SimpleWeatherService::Icons
 WEATHER_CONDITION_MAP = {

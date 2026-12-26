@@ -25,7 +25,9 @@ static lv_style_t style_icon;
 static lv_style_t style_bar_indic;
 static lv_style_t style_slider_knob;
 static lv_style_t style_scrollbar;
+#if LV_USE_LIST
 static lv_style_t style_list_btn;
+#endif
 static lv_style_t style_ddlist_list;
 static lv_style_t style_ddlist_selected;
 static lv_style_t style_sw_bg;
@@ -35,9 +37,15 @@ static lv_style_t style_arc_bg;
 static lv_style_t style_arc_knob;
 static lv_style_t style_arc_indic;
 static lv_style_t style_table_cell;
+#if LV_USE_BTNMATRIX
 static lv_style_t style_pad_small;
+#endif
+#if LV_USE_LINEMETER
 static lv_style_t style_lmeter;
+#endif
+#if LV_USE_CHART
 static lv_style_t style_chart_serie;
+#endif
 static lv_style_t style_cb_bg;
 static lv_style_t style_cb_bullet;
 
@@ -93,6 +101,7 @@ static void basic_init() {
   lv_style_set_size(&style_scrollbar, LV_STATE_DEFAULT, LV_HOR_RES / 80);
   lv_style_set_pad_right(&style_scrollbar, LV_STATE_DEFAULT, LV_HOR_RES / 60);
 
+#if LV_USE_LIST
   style_init_reset(&style_list_btn);
   lv_style_set_bg_opa(&style_list_btn, LV_STATE_DEFAULT, LV_OPA_COVER);
   lv_style_set_bg_color(&style_list_btn, LV_STATE_DEFAULT, LV_COLOR_WHITE);
@@ -105,6 +114,7 @@ static void basic_init() {
   lv_style_set_pad_top(&style_list_btn, LV_STATE_DEFAULT, LV_HOR_RES / 100);
   lv_style_set_pad_bottom(&style_list_btn, LV_STATE_DEFAULT, LV_HOR_RES / 100);
   lv_style_set_pad_inner(&style_list_btn, LV_STATE_DEFAULT, LV_HOR_RES / 50);
+#endif
 
   style_init_reset(&style_ddlist_list);
   // Causes lag unfortunately, so we'll have to live with the selected item overflowing the corner
@@ -168,11 +178,14 @@ static void basic_init() {
   lv_style_set_pad_top(&style_table_cell, LV_STATE_DEFAULT, 2);
   lv_style_set_pad_bottom(&style_table_cell, LV_STATE_DEFAULT, 2);
 
+#if LV_USE_BTNMATRIX
   style_init_reset(&style_pad_small);
   lv_style_int_t pad_small_value = 10;
   lv_style_set_pad_all(&style_pad_small, LV_STATE_DEFAULT, pad_small_value);
   lv_style_set_pad_inner(&style_pad_small, LV_STATE_DEFAULT, pad_small_value);
+#endif
 
+#if LV_USE_LINEMETER
   style_init_reset(&style_lmeter);
   lv_style_set_radius(&style_lmeter, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
   lv_style_set_pad_left(&style_lmeter, LV_STATE_DEFAULT, LV_DPX(20));
@@ -186,12 +199,15 @@ static void basic_init() {
   lv_style_set_scale_end_color(&style_lmeter, LV_STATE_DEFAULT, LV_COLOR_GRAY);
   lv_style_set_line_width(&style_lmeter, LV_STATE_DEFAULT, LV_DPX(10));
   lv_style_set_scale_end_line_width(&style_lmeter, LV_STATE_DEFAULT, LV_DPX(7));
+#endif
 
+#if LV_USE_CHART
   style_init_reset(&style_chart_serie);
   lv_style_set_line_color(&style_chart_serie, LV_STATE_DEFAULT, LV_COLOR_WHITE);
   lv_style_set_line_width(&style_chart_serie, LV_STATE_DEFAULT, 4);
   lv_style_set_size(&style_chart_serie, LV_STATE_DEFAULT, 4);
   lv_style_set_bg_opa(&style_chart_serie, LV_STATE_DEFAULT, 0);
+#endif
 
   lv_style_reset(&style_cb_bg);
   lv_style_set_radius(&style_cb_bg, LV_STATE_DEFAULT, LV_DPX(4));
@@ -265,6 +281,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       _lv_style_list_add_style(list, &style_btn);
       break;
 
+#if LV_USE_BTNMATRIX
     case LV_THEME_BTNMATRIX:
       list = lv_obj_get_style_list(obj, LV_BTNMATRIX_PART_BG);
       _lv_style_list_add_style(list, &style_bg);
@@ -273,6 +290,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       list = lv_obj_get_style_list(obj, LV_BTNMATRIX_PART_BTN);
       _lv_style_list_add_style(list, &style_btn);
       break;
+#endif
 
     case LV_THEME_BAR:
       lv_obj_clean_style_list(obj, LV_BAR_PART_BG);
@@ -308,6 +326,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       _lv_style_list_add_style(list, &style_slider_knob);
       break;
 
+#if LV_USE_LIST
     case LV_THEME_LIST:
       lv_obj_clean_style_list(obj, LV_LIST_PART_BG);
       list = lv_obj_get_style_list(obj, LV_LIST_PART_BG);
@@ -326,6 +345,7 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       list = lv_obj_get_style_list(obj, LV_BTN_PART_MAIN);
       _lv_style_list_add_style(list, &style_list_btn);
       break;
+#endif
 
     case LV_THEME_ARC:
       lv_obj_clean_style_list(obj, LV_ARC_PART_BG);
@@ -389,18 +409,22 @@ static void theme_apply(lv_obj_t* obj, lv_theme_style_t name) {
       }
     } break;
 
+#if LV_USE_LINEMETER
     case LV_THEME_LINEMETER:
       list = lv_obj_get_style_list(obj, LV_LINEMETER_PART_MAIN);
       _lv_style_list_add_style(list, &style_bg);
       _lv_style_list_add_style(list, &style_lmeter);
       break;
+#endif
 
+#if LV_USE_CHART
     case LV_THEME_CHART:
       lv_obj_clean_style_list(obj, LV_CHART_PART_SERIES);
       list = lv_obj_get_style_list(obj, LV_CHART_PART_SERIES);
       _lv_style_list_add_style(list, &style_btn);
       _lv_style_list_add_style(list, &style_chart_serie);
       break;
+#endif
 
     case LV_THEME_CHECKBOX:
       list = lv_obj_get_style_list(obj, LV_CHECKBOX_PART_BG);

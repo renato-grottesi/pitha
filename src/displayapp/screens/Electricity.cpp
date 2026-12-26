@@ -153,9 +153,17 @@ __attribute__((optimize("Os"))) void Electricity::Refresh() {
   const uint8_t curMin = dateTimeController.Minutes();
   if (curMin != lastSeenMinute) {
     lastSeenMinute = curMin;
+    emptyRetryTicks = 0;
     LoadFromFlash();
     UpdateDayWindow();
     if (canvasObj != nullptr) {
+      lv_obj_invalidate(canvasObj);
+    }
+  } else if (!dataActive && ++emptyRetryTicks >= 10u) {
+    emptyRetryTicks = 0;
+    LoadFromFlash();
+    UpdateDayWindow();
+    if (dataActive && canvasObj != nullptr) {
       lv_obj_invalidate(canvasObj);
     }
   }

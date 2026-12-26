@@ -56,6 +56,7 @@ from .const import (
     CMD_THERMOSTAT,
     CMD_TV_REMOTE,
     CTS_CURRENT_TIME_UUID,
+    DEFAULT_STOCK_WATCHLIST,
     DOMAIN,
     EVENT_PINETIME_AUTO_AWAY,
     EVENT_PINETIME_COMMAND,
@@ -70,6 +71,8 @@ from .const import (
     POWER_DAT_PATH,
     POWER_SYNC_INTERVAL_SECONDS,
     STEP_COUNT_CHAR_UUID,
+    STOCKS_DAT_PATH,
+    STOCKS_SYNC_INTERVAL_SECONDS,
     TV_MOVIE_SCENE_CODE,
     TV_REMOTE_COMMANDS,
     LIGHT_NAMES,
@@ -81,18 +84,21 @@ from .const import (
 from .metrics import (
     ANS_CATEGORY_CALL,
     ANS_CATEGORY_SIMPLE_ALERT,
+    compute_stock_returns,
     epoch_day_to_iso,
     format_ans_alert,
     is_silent_mobile_command,
     normalize_power_level,
     pack_calendar_dat,
     pack_power_dat,
+    pack_stocks_dat,
     parse_breathe_dat,
     parse_calendar_header_dat,
     parse_lucid_header_dat,
     parse_lucid_hist_dat,
     parse_power_header_dat,
     parse_steps_dat,
+    parse_stocks_header_dat,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -271,6 +277,7 @@ class PineTimeCoordinator:
         self._metrics_sync_lock = asyncio.Lock()
         self._calendar_sync_lock = asyncio.Lock()
         self._power_sync_lock = asyncio.Lock()
+        self._stocks_sync_lock = asyncio.Lock()
         self._fs_rx_queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._connect_task: asyncio.Task[None] | None = None
         self._Stopping = False
@@ -287,6 +294,8 @@ class PineTimeCoordinator:
         self._last_calendar_sync_monotonic: float = 0.0
         self._last_power_key: tuple[int, int, int] | None = None
         self._last_power_sync_monotonic: float = 0.0
+        self._last_stocks_key: tuple[int, int] | None = None
+        self._last_stocks_sync_monotonic: float = 0.0
 
         # Auto Away presence state (persisted in _metrics_store)
         self.auto_away_enabled: bool = True
@@ -423,6 +432,13 @@ class PineTimeCoordinator:
                 self.hass.async_create_task(
                     self.async_sync_power_to_watch(force=False)
                 )
+            if (
+                now_mono - self._last_stocks_sync_monotonic
+                >= STOCKS_SYNC_INTERVAL_SECONDS
+            ):
+                self.hass.async_create_task(
+                    self.async_sync_stocks_to_watch(force=False)
+                )
 
     async def async_stop(self) -> None:
         """Disconnect and clean up callbacks."""
@@ -471,14 +487,16 @@ class PineTimeCoordinator:
         self._last_sent_payloads.clear()
         self._last_calendar_crc = None
         self._last_power_key = None
+        self._last_stocks_key = None
         await self.async_sync_all_to_watch(force=True)
         if self._client and self._client.is_connected:
             self.hass.async_create_task(self._async_reload_fs_sync())
 
     async def _async_reload_fs_sync(self) -> None:
-        """Re-sync LittleFS calendar and electricity data after options change."""
+        """Re-sync LittleFS calendar, electricity, and stock data after options change."""
         await self.async_sync_calendar_to_watch(force=False)
         await self.async_sync_power_to_watch(force=False)
+        await self.async_sync_stocks_to_watch(force=False)
 
     def _setup_entity_tracking(self) -> None:
         """Track state changes of linked Home Assistant entities."""
@@ -2001,10 +2019,11 @@ class PineTimeCoordinator:
                         pass
 
     async def _async_post_connect_fs_sync(self) -> None:
-        """Sequentially pull LittleFS health metrics, then push offline /calendar.dat and /power.dat."""
+        """Sequentially pull LittleFS health metrics, then push offline /calendar.dat, /power.dat, and /stocks.dat."""
         await self.async_sync_metrics_from_watch()
         await self.async_sync_calendar_to_watch(force=False)
         await self.async_sync_power_to_watch(force=False)
+        await self.async_sync_stocks_to_watch(force=False)
 
     def _resolve_calendar_entities(self) -> list[str]:
         """Return configured calendar_entities, or all active calendar.* states if unset."""
@@ -2226,10 +2245,32 @@ class PineTimeCoordinator:
 
         return [best_ent] if best_ent else []
 
-    def _get_tibber_access_token(self) -> str | None:
-        """Read the OAuth/API token from Home Assistant's loaded tibber config entry."""
+    async def _async_get_tibber_access_token(self) -> str | None:
+        """Read (and refresh if OAuth2) the access token from Home Assistant's tibber config entry."""
         for entry in self.hass.config_entries.async_entries("tibber"):
             data = entry.data or {}
+            if "auth_implementation" in data and isinstance(data.get("token"), dict):
+                try:
+                    from homeassistant.helpers import config_entry_oauth2_flow
+
+                    impl = (
+                        await config_entry_oauth2_flow.async_get_config_entry_implementation(
+                            self.hass, entry
+                        )
+                    )
+                    oauth_session = config_entry_oauth2_flow.OAuth2Session(
+                        self.hass, entry, impl
+                    )
+                    await oauth_session.async_ensure_token_valid()
+                    oauth_tok = oauth_session.token or {}
+                    tok = oauth_tok.get("access_token")
+                    if isinstance(tok, str) and tok.strip():
+                        return tok.strip()
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug(
+                        "Tibber OAuth2 token refresh failed (%s); falling back",
+                        type(err).__name__,
+                    )
             tok = data.get("access_token")
             if isinstance(tok, str) and tok.strip():
                 return tok.strip()
@@ -2242,7 +2283,7 @@ class PineTimeCoordinator:
 
     async def _async_fetch_tibber_gql_homes(self) -> list[dict[str, Any]] | None:
         """Query 48h today+tomorrow priceInfo from Tibber GraphQL API (never logs tokens/nicknames)."""
-        token = self._get_tibber_access_token()
+        token = await self._async_get_tibber_access_token()
         if not token:
             return None
         query = (
@@ -2296,8 +2337,12 @@ class PineTimeCoordinator:
         if not self.hass.services.has_service("tibber", "get_prices"):
             return None
         for svc_data in (
-            {"start": start_dt.isoformat(), "end": end_dt.isoformat()},
             {},
+            {
+                "start": start_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "end": end_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            },
+            {"start": start_dt.isoformat(), "end": end_dt.isoformat()},
         ):
             try:
                 resp = await self.hass.services.async_call(
@@ -2454,8 +2499,13 @@ class PineTimeCoordinator:
 
             price_entities = self._resolve_electricity_price_entities()
             if not price_entities:
-                self._last_power_sync_monotonic = time.monotonic()
-                return True
+                self._last_power_sync_monotonic = (
+                    time.monotonic() - POWER_SYNC_INTERVAL_SECONDS + 60.0
+                )
+                _LOGGER.debug(
+                    "No electricity price sensors found yet; retrying in 60s"
+                )
+                return False
 
             all_price_count = sum(
                 1
@@ -2541,6 +2591,16 @@ class PineTimeCoordinator:
                     }
                 )
 
+            if not any(any(p is not None for p in m["prices_kr"]) for m in meter_dicts):
+                self._last_power_sync_monotonic = (
+                    time.monotonic() - POWER_SYNC_INTERVAL_SECONDS + 60.0
+                )
+                _LOGGER.warning(
+                    "No Tibber hourly prices available for %d meter(s); retrying in 60s",
+                    len(price_entities),
+                )
+                return False
+
             power_bytes, payload_crc32, meter_count = pack_power_dat(
                 meter_dicts, today_epoch_day
             )
@@ -2587,6 +2647,169 @@ class PineTimeCoordinator:
                 )
                 return True
 
+            _LOGGER.warning(
+                "Failed to write %s to PineTime %s", POWER_DAT_PATH, self.address
+            )
+            return False
+
+    async def _async_fetch_yahoo_stock(
+        self,
+        symbol: str,
+        short_name: str,
+        full_name: str,
+    ) -> dict[str, Any] | None:
+        """Fetch 2y daily chart from Yahoo Finance and compute USD price + 1d/7d/30d/365d returns."""
+        session = async_get_clientsession(self.hass)
+        headers = {"User-Agent": "Mozilla/5.0"}
+        timeout = aiohttp.ClientTimeout(total=10)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/chart/{symbol}?range=2y&interval=1d"
+            try:
+                async with session.get(url, headers=headers, timeout=timeout) as resp:
+                    if resp.status != 200:
+                        _LOGGER.debug(
+                            "Stock quote HTTP %d from %s for %s",
+                            resp.status,
+                            host,
+                            symbol,
+                        )
+                        continue
+                    payload = await resp.json()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug(
+                    "Stock quote fetch failed from %s for %s (%s)",
+                    host,
+                    symbol,
+                    type(err).__name__,
+                )
+                continue
+
+            if not isinstance(payload, dict):
+                continue
+            results = (payload.get("chart") or {}).get("result")
+            if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+                continue
+            res = results[0]
+            meta = res.get("meta") if isinstance(res.get("meta"), dict) else {}
+            timestamps = res.get("timestamp") if isinstance(res.get("timestamp"), list) else []
+            quote_list = (res.get("indicators") or {}).get("quote")
+            closes = (
+                quote_list[0].get("close")
+                if isinstance(quote_list, list)
+                and quote_list
+                and isinstance(quote_list[0], dict)
+                and isinstance(quote_list[0].get("close"), list)
+                else []
+            )
+            prev_close = (
+                meta.get("previousClose")
+                if meta.get("previousClose") is not None
+                else meta.get("regularMarketPreviousClose")
+            )
+            cur_price, pct_tenths = compute_stock_returns(
+                timestamps,
+                closes,
+                meta.get("regularMarketPrice"),
+                prev_close,
+            )
+            if cur_price is None:
+                return None
+            return {
+                "short_name": short_name,
+                "full_name": full_name,
+                "price_usd": cur_price,
+                "pct_tenths": pct_tenths,
+            }
+        return None
+
+    async def async_sync_stocks_to_watch(self, force: bool = False) -> bool:
+        """Fetch configured stock watchlist quotes and sync 156 B /stocks.dat when changed."""
+        if self._Stopping or self._stocks_sync_lock.locked():
+            return False
+        client = self._client
+        if not client or not client.is_connected:
+            return False
+
+        async with self._stocks_sync_lock:
+            if self._Stopping or not self._client or not self._client.is_connected:
+                return False
+
+            entries: list[dict[str, Any]] = []
+            valid_count = 0
+            for symbol, short_name, full_name in DEFAULT_STOCK_WATCHLIST:
+                quote = await self._async_fetch_yahoo_stock(
+                    symbol, short_name, full_name
+                )
+                if quote is not None:
+                    entries.append(quote)
+                    valid_count += 1
+                else:
+                    entries.append(
+                        {
+                            "short_name": short_name,
+                            "full_name": full_name,
+                            "price_usd": None,
+                            "pct_tenths": [None, None, None, None],
+                        }
+                    )
+
+            if valid_count == 0:
+                self._last_stocks_sync_monotonic = (
+                    time.monotonic() - STOCKS_SYNC_INTERVAL_SECONDS + 120.0
+                )
+                _LOGGER.warning(
+                    "Failed to fetch any stock quotes; retrying in 120s"
+                )
+                return False
+
+            local_naive = dt_util.now().replace(tzinfo=None)
+            local_epoch = int((local_naive - datetime(1970, 1, 1)).total_seconds())
+            stocks_bytes, payload_crc32, count = pack_stocks_dat(
+                entries, local_epoch
+            )
+            cache_key = (payload_crc32, count)
+
+            if not force and self._last_stocks_key == cache_key:
+                self._last_stocks_sync_monotonic = time.monotonic()
+                return True
+
+            if not force and self._last_stocks_key is None:
+                hdr_res = await self.async_read_watch_file_header(
+                    STOCKS_DAT_PATH, max_bytes=16
+                )
+                if hdr_res is not None:
+                    hdr_raw, watch_totallen = hdr_res
+                    hdr_parsed = parse_stocks_header_dat(hdr_raw)
+                    if (
+                        hdr_parsed is not None
+                        and watch_totallen == len(stocks_bytes)
+                        and hdr_parsed["count"] == count
+                        and hdr_parsed["payload_crc32"] == payload_crc32
+                    ):
+                        self._last_stocks_key = cache_key
+                        self._last_stocks_sync_monotonic = time.monotonic()
+                        _LOGGER.debug(
+                            "PineTime /stocks.dat already current (crc=0x%08x, count=%d)",
+                            payload_crc32,
+                            count,
+                        )
+                        return True
+
+            if await self._async_fs_write_file(STOCKS_DAT_PATH, stocks_bytes):
+                self._last_stocks_key = cache_key
+                self._last_stocks_sync_monotonic = time.monotonic()
+                _LOGGER.info(
+                    "Synced %d stock quotes (%d B, crc=0x%08x) to PineTime %s",
+                    valid_count,
+                    len(stocks_bytes),
+                    payload_crc32,
+                    self.address,
+                )
+                return True
+
+            _LOGGER.warning(
+                "Failed to write %s to PineTime %s", STOCKS_DAT_PATH, self.address
+            )
             return False
 
     async def async_read_watch_file(

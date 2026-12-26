@@ -5,6 +5,7 @@ Kept free of Home Assistant imports so parsers can be unit-tested standalone.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone, tzinfo
+import math
 import struct
 from typing import Any
 import unicodedata
@@ -856,4 +857,221 @@ def parse_power_dat(data: bytes) -> dict[str, Any] | None:
         **hdr,
         "meters": meters[: hdr["meter_count"]],
         "raw_meters": meters,
+    }
+
+
+# /stocks.dat binary format (16 B StockHeader + 5 x 28 B StockEntry = 156 B fixed)
+STOCK_MAGIC = 0x314B5453  # "STK1" in little-endian ('S','T','K','1')
+STOCK_VERSION = 1
+STOCK_MAX_ENTRIES = 5
+STOCK_UNAVAILABLE_PRICE = 0xFFFFFFFF
+STOCK_UNAVAILABLE_PCT = -32768
+
+STOCK_HEADER_STRUCT = struct.Struct("<IBBHII")  # 16 bytes
+STOCK_ENTRY_STRUCT = struct.Struct("<6s10sI4h")  # 28 bytes
+STOCK_FILE_SIZE = (
+    STOCK_HEADER_STRUCT.size + STOCK_MAX_ENTRIES * STOCK_ENTRY_STRUCT.size
+)  # 156 bytes
+
+
+def _is_valid_positive_float(val: Any) -> bool:
+    """Return True if val can convert to a finite float strictly greater than 0."""
+    if val is None or isinstance(val, bool):
+        return False
+    try:
+        f = float(val)
+    except (ValueError, TypeError):
+        return False
+    return math.isfinite(f) and f > 0.0
+
+
+def compute_stock_returns(
+    timestamps: list[Any],
+    closes: list[Any],
+    regular_market_price: Any = None,
+    previous_close: Any = None,
+) -> tuple[float | None, list[int | None]]:
+    """Compute current USD price and [1d, 7d, 30d, 365d] returns in 0.1% units."""
+    valid: list[tuple[int, float]] = []
+    for ts_raw, close_raw in zip(timestamps, closes):
+        if ts_raw is None or isinstance(ts_raw, bool) or not _is_valid_positive_float(close_raw):
+            continue
+        try:
+            ts_int = int(ts_raw)
+        except (ValueError, TypeError):
+            continue
+        valid.append((ts_int, float(close_raw)))
+    valid.sort(key=lambda item: item[0])
+
+    has_live = _is_valid_positive_float(regular_market_price)
+    if not valid and not has_live:
+        return None, [None, None, None, None]
+
+    cur_price = float(regular_market_price) if has_live else valid[-1][1]
+
+    # 1d reference close: prefer live previous_close when intraday price differs from last bar;
+    # otherwise use the last bar from a strictly earlier UTC calendar date (handles weekends/holidays).
+    ref_1d: float | None = None
+    if _is_valid_positive_float(previous_close) and len(valid) >= 2 and abs(cur_price - valid[-1][1]) > 1e-6:
+        ref_1d = float(previous_close)
+    elif len(valid) >= 2:
+        last_utc_date = datetime.fromtimestamp(valid[-1][0], tz=timezone.utc).date()
+        for ts_i, close_i in reversed(valid[:-1]):
+            if datetime.fromtimestamp(ts_i, tz=timezone.utc).date() < last_utc_date:
+                ref_1d = close_i
+                break
+        if ref_1d is None:
+            ref_1d = valid[-2][1]
+    elif _is_valid_positive_float(previous_close):
+        ref_1d = float(previous_close)
+
+    refs: list[float | None] = [ref_1d]
+    if valid:
+        anchor_ts = valid[-1][0]
+        for days in (7, 30, 365):
+            target_ts = anchor_ts - days * 86400
+            ref_val: float | None = None
+            for ts_i, close_i in reversed(valid):
+                if ts_i <= target_ts:
+                    ref_val = close_i
+                    break
+            if ref_val is None and valid[0][0] <= target_ts + 7 * 86400:
+                ref_val = valid[0][1]
+            refs.append(ref_val)
+    else:
+        refs.extend([None, None, None])
+
+    pct_tenths: list[int | None] = []
+    for ref_close in refs:
+        if ref_close is None or ref_close <= 0.0:
+            pct_tenths.append(None)
+        else:
+            raw_tenths = int(round(((cur_price - ref_close) / ref_close) * 1000.0))
+            pct_tenths.append(max(-32767, min(32767, raw_tenths)))
+    return cur_price, pct_tenths
+
+
+def _encode_fixed_ascii(text: Any, buf_len: int) -> bytes:
+    """Encode text as ASCII truncated to buf_len-1 bytes and NUL-padded to buf_len."""
+    raw = str(text or "").encode("ascii", errors="ignore")[: buf_len - 1]
+    return raw.ljust(buf_len, b"\x00")
+
+
+def _pack_single_stock_entry(entry: dict[str, Any] | None) -> bytes:
+    """Pack a single stock quote entry into 28 bytes."""
+    if not entry:
+        return STOCK_ENTRY_STRUCT.pack(
+            b"\x00" * 6,
+            b"\x00" * 10,
+            STOCK_UNAVAILABLE_PRICE,
+            STOCK_UNAVAILABLE_PCT,
+            STOCK_UNAVAILABLE_PCT,
+            STOCK_UNAVAILABLE_PCT,
+            STOCK_UNAVAILABLE_PCT,
+        )
+
+    short_b = _encode_fixed_ascii(entry.get("short_name"), 6)
+    full_b = _encode_fixed_ascii(entry.get("full_name"), 10)
+
+    price_usd = entry.get("price_usd")
+    if _is_valid_positive_float(price_usd):
+        price_cents = max(0, min(STOCK_UNAVAILABLE_PRICE - 1, int(round(float(price_usd) * 100.0))))
+    else:
+        price_cents = STOCK_UNAVAILABLE_PRICE
+
+    raw_pcts = entry.get("pct_tenths")
+    pct_seq = raw_pcts if isinstance(raw_pcts, (list, tuple)) else ()
+    pcts: list[int] = []
+    for idx in range(4):
+        v = pct_seq[idx] if idx < len(pct_seq) else None
+        if v is None or isinstance(v, bool):
+            pcts.append(STOCK_UNAVAILABLE_PCT)
+        else:
+            try:
+                pcts.append(max(-32767, min(32767, int(v))))
+            except (ValueError, TypeError):
+                pcts.append(STOCK_UNAVAILABLE_PCT)
+
+    return STOCK_ENTRY_STRUCT.pack(short_b, full_b, price_cents, *pcts)
+
+
+def pack_stocks_dat(
+    entries: list[dict[str, Any]],
+    updated_epoch: int,
+) -> tuple[bytes, int, int]:
+    """Pack up to 5 stock quote entries into the fixed 156-byte /stocks.dat binary format.
+
+    Returns (binary_blob, payload_crc32, entry_count).
+    """
+    valid_entries = [e for e in entries if isinstance(e, dict)][:STOCK_MAX_ENTRIES]
+    if not valid_entries:
+        raise ValueError("pack_stocks_dat requires 1 to 5 stock entry dicts")
+    count = len(valid_entries)
+
+    payload_parts = [
+        _pack_single_stock_entry(valid_entries[i] if i < count else None)
+        for i in range(STOCK_MAX_ENTRIES)
+    ]
+    payload = b"".join(payload_parts)
+    payload_crc32 = zlib.crc32(payload) & 0xFFFFFFFF
+    header = STOCK_HEADER_STRUCT.pack(
+        STOCK_MAGIC,
+        STOCK_VERSION,
+        count,
+        0,
+        updated_epoch & 0xFFFFFFFF,
+        payload_crc32,
+    )
+    return header + payload, payload_crc32, count
+
+
+def parse_stocks_header_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse the 16-byte /stocks.dat header."""
+    if len(data) < STOCK_HEADER_STRUCT.size:
+        return None
+    magic, version, count, reserved, updated_epoch, payload_crc32 = (
+        STOCK_HEADER_STRUCT.unpack_from(data, 0)
+    )
+    if (
+        magic != STOCK_MAGIC
+        or version != STOCK_VERSION
+        or count < 1
+        or count > STOCK_MAX_ENTRIES
+    ):
+        return None
+    return {
+        "version": version,
+        "count": count,
+        "reserved": reserved,
+        "updated_epoch": updated_epoch,
+        "payload_crc32": payload_crc32,
+    }
+
+
+def parse_stocks_dat(data: bytes) -> dict[str, Any] | None:
+    """Parse and CRC32-verify a complete 156-byte /stocks.dat binary blob."""
+    hdr = parse_stocks_header_dat(data)
+    if hdr is None or len(data) != STOCK_FILE_SIZE:
+        return None
+    payload = data[STOCK_HEADER_STRUCT.size :]
+    if (zlib.crc32(payload) & 0xFFFFFFFF) != hdr["payload_crc32"]:
+        return None
+
+    entries: list[dict[str, Any]] = []
+    for idx in range(STOCK_MAX_ENTRIES):
+        short_b, full_b, price_cents, p1d, p7d, p30d, p365d = (
+            STOCK_ENTRY_STRUCT.unpack_from(payload, idx * STOCK_ENTRY_STRUCT.size)
+        )
+        entries.append(
+            {
+                "short_name": short_b.split(b"\x00", 1)[0].decode("ascii", errors="ignore"),
+                "full_name": full_b.split(b"\x00", 1)[0].decode("ascii", errors="ignore"),
+                "price_cents": price_cents,
+                "pct_tenths": [p1d, p7d, p30d, p365d],
+            }
+        )
+    return {
+        **hdr,
+        "entries": entries[: hdr["count"]],
+        "raw_entries": entries,
     }

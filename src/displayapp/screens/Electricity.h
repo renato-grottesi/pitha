@@ -81,6 +81,7 @@ namespace Pinetime {
 
         PowerFile file {};
         uint8_t lastSeenMinute = 0xFFu;
+        uint8_t emptyRetryTicks = 0;
         uint8_t curHour = 0;
         uint8_t dayBaseOffset = 0;
         uint8_t activeMeter = 0;

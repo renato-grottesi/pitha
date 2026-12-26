@@ -367,7 +367,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/Screen.cpp
         displayapp/screens/BentoUi.cpp
         displayapp/screens/Tile.cpp
-        displayapp/screens/InfiniPaint.cpp
+        #displayapp/screens/InfiniPaint.cpp
         displayapp/screens/Paddle.cpp
         displayapp/screens/StopWatch.cpp
         displayapp/screens/BatteryIcon.cpp
@@ -380,8 +380,9 @@ list(APPEND SOURCE_FILES
         #displayapp/screens/Navigation.cpp
         displayapp/screens/Calendar.cpp
         displayapp/screens/Electricity.cpp
+        displayapp/screens/Stocks.cpp
         displayapp/screens/Metronome.cpp
-        displayapp/screens/Motion.cpp
+        #displayapp/screens/Motion.cpp
         displayapp/screens/Weather.cpp
         displayapp/screens/AtAGlance.cpp
         displayapp/screens/Calculator.cpp
@@ -450,14 +451,14 @@ list(APPEND SOURCE_FILES
         displayapp/screens/settings/SettingOTA.cpp
 
         ## Watch faces
-        displayapp/screens/WatchFaceAnalog.cpp
+        #displayapp/screens/WatchFaceAnalog.cpp
         #displayapp/screens/WatchFaceDigital.cpp
-        displayapp/screens/WatchFaceInfineat.cpp
-        displayapp/screens/WatchFaceTerminal.cpp
-        displayapp/screens/WatchFacePineTimeStyle.cpp
-        displayapp/screens/WatchFaceCasioStyleG7710.cpp
-        displayapp/screens/WatchFaceNumerals.cpp
-        displayapp/screens/WatchFacePrideFlag.cpp
+        #displayapp/screens/WatchFaceInfineat.cpp
+        #displayapp/screens/WatchFaceTerminal.cpp
+        #displayapp/screens/WatchFacePineTimeStyle.cpp
+        #displayapp/screens/WatchFaceCasioStyleG7710.cpp
+        #displayapp/screens/WatchFaceNumerals.cpp
+        #displayapp/screens/WatchFacePrideFlag.cpp
         #displayapp/screens/WatchFaceLegend.cpp
         displayapp/screens/WatchFaceLights.cpp
         displayapp/screens/WatchFacePolygons.cpp
@@ -655,6 +656,7 @@ set(INCLUDE_FILES
         displayapp/screens/Yahtzee.h
         displayapp/screens/Calendar.h
         displayapp/screens/Electricity.h
+        displayapp/screens/Stocks.h
         displayapp/screens/Alarm.h
         displayapp/Colors.h
         displayapp/widgets/Counter.h
@@ -948,8 +950,6 @@ set_source_files_properties(
         displayapp/screens/WatchFacePolygons.cpp
         displayapp/screens/WatchFaceLava.cpp
         libs/lvgl/src/lv_draw/lv_draw_blend.c
-        libs/lvgl/src/lv_draw/lv_draw_line.c
-        libs/lvgl/src/lv_draw/lv_draw_rect.c
         PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:RELEASE>:-O2>"
 )
 

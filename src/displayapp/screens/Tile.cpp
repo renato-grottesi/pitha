@@ -217,6 +217,45 @@ namespace {
     return LV_DESIGN_RES_OK;
   }
 
+  lv_design_res_t StocksIconDesignCb(lv_obj_t* obj, const lv_area_t* clipArea, lv_design_mode_t mode) {
+    if (mode != LV_DESIGN_DRAW_MAIN) {
+      return LV_DESIGN_RES_OK;
+    }
+    const lv_coord_t cx = static_cast<lv_coord_t>((obj->coords.x1 + obj->coords.x2) / 2);
+    const lv_coord_t cy = static_cast<lv_coord_t>((obj->coords.y1 + obj->coords.y2) / 2);
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_color = LV_COLOR_WHITE;
+    dsc.bg_opa = LV_OPA_COVER;
+    dsc.radius = 0;
+
+    // Baseline (20x2 px)
+    const lv_area_t base {static_cast<lv_coord_t>(cx - 10),
+                          static_cast<lv_coord_t>(cy + 7),
+                          static_cast<lv_coord_t>(cx + 9),
+                          static_cast<lv_coord_t>(cy + 8)};
+    lv_draw_rect(&base, clipArea, &dsc);
+
+    // 3 ascending bars
+    const lv_area_t bar1 {static_cast<lv_coord_t>(cx - 8),
+                          static_cast<lv_coord_t>(cy + 1),
+                          static_cast<lv_coord_t>(cx - 5),
+                          static_cast<lv_coord_t>(cy + 6)};
+    const lv_area_t bar2 {static_cast<lv_coord_t>(cx - 2),
+                          static_cast<lv_coord_t>(cy - 3),
+                          static_cast<lv_coord_t>(cx + 1),
+                          static_cast<lv_coord_t>(cy + 6)};
+    const lv_area_t bar3 {static_cast<lv_coord_t>(cx + 4),
+                          static_cast<lv_coord_t>(cy - 8),
+                          static_cast<lv_coord_t>(cx + 7),
+                          static_cast<lv_coord_t>(cy + 6)};
+    lv_draw_rect(&bar1, clipArea, &dsc);
+    lv_draw_rect(&bar2, clipArea, &dsc);
+    lv_draw_rect(&bar3, clipArea, &dsc);
+    return LV_DESIGN_RES_OK;
+  }
+
   lv_design_cb_t GetCustomTileIconCb(Pinetime::Applications::Apps app) {
     switch (app) {
       case Pinetime::Applications::Apps::PacRing:
@@ -227,6 +266,8 @@ namespace {
         return OfficeIconDesignCb;
       case Pinetime::Applications::Apps::Calendar:
         return CalendarIconDesignCb;
+      case Pinetime::Applications::Apps::Stocks:
+        return StocksIconDesignCb;
       default:
         return nullptr;
     }
