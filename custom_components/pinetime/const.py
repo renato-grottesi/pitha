@@ -51,7 +51,7 @@ POWER_DAT_PATH = "/power.dat"
 STOCKS_SYNC_INTERVAL_SECONDS = 1800
 STOCKS_DAT_PATH = "/stocks.dat"
 DEFAULT_STOCK_WATCHLIST: tuple[tuple[str, str, str], ...] = (
-    ("GOOGL", "GOOG", "Google"),
+    ("GOOG", "GOOG", "Google"),
     ("ARM", "ARM", "Arm"),
     ("NVDA", "NVDA", "Nvidia"),
     ("AAPL", "AAPL", "Apple"),
