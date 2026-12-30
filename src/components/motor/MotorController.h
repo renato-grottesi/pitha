@@ -17,6 +17,7 @@ namespace Pinetime {
       void SetUiHapticsEnabled(bool enabled);
       bool IsUiHapticsEnabled() const;
       void StartRinging();
+      void StartEmergencyAlarm();
       void StopRinging();
       bool IsRinging();
 
@@ -26,6 +27,7 @@ namespace Pinetime {
       TimerHandle_t shortVib;
       TimerHandle_t longVib;
       bool uiHapticsEnabled = true;
+      bool emergencyMode = false;
     };
   }
 }

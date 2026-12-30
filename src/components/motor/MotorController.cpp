@@ -15,7 +15,7 @@ void MotorController::Init() {
 
 void MotorController::Ring(TimerHandle_t xTimer) {
   auto* motorController = static_cast<MotorController*>(pvTimerGetTimerID(xTimer));
-  motorController->RunForDuration(50);
+  motorController->RunForDuration(motorController->emergencyMode ? 250 : 50);
 }
 
 void MotorController::RunForDuration(uint8_t motorDuration) {
@@ -39,15 +39,26 @@ bool MotorController::IsUiHapticsEnabled() const {
 }
 
 void MotorController::StartRinging() {
+  emergencyMode = false;
+  xTimerChangePeriod(longVib, pdMS_TO_TICKS(1000), 0);
   RunForDuration(50);
   xTimerStart(longVib, 0);
 }
 
+void MotorController::StartEmergencyAlarm() {
+  emergencyMode = true;
+  xTimerChangePeriod(longVib, pdMS_TO_TICKS(480), 0);
+  RunForDuration(250);
+  xTimerStart(longVib, 0);
+}
+
 void MotorController::StopRinging() {
+  emergencyMode = false;
   if (IsRinging()) {
     xTimerStop(longVib, 0);
-    nrf_gpio_pin_set(PinMap::Motor);
   }
+  xTimerStop(shortVib, 0);
+  nrf_gpio_pin_set(PinMap::Motor);
 }
 
 bool MotorController::IsRinging() {

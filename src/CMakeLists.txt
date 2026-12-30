@@ -401,6 +401,7 @@ list(APPEND SOURCE_FILES
         displayapp/screens/FirmwareValidation.cpp
         displayapp/screens/ApplicationList.cpp
         displayapp/screens/Notifications.cpp
+        displayapp/screens/EmergencyAlert.cpp
         displayapp/screens/Twos.cpp
         displayapp/screens/HeartRate.cpp
         displayapp/screens/Breathe.cpp
@@ -649,6 +650,7 @@ set(INCLUDE_FILES
         displayapp/screens/CheckboxList.h
         displayapp/Apps.h
         displayapp/screens/Notifications.h
+        displayapp/screens/EmergencyAlert.h
         displayapp/screens/HeartRate.h
         displayapp/screens/Breathe.h
         displayapp/screens/Metronome.h

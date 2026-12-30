@@ -69,6 +69,9 @@ int AlertNotificationService::OnAlert(struct ble_gatt_access_ctxt* ctxt) {
       case Categories::Call:
         notif.category = Pinetime::Controllers::NotificationManager::Categories::IncomingCall;
         break;
+      case Categories::HighPrioritizedAlert:
+        notif.category = Pinetime::Controllers::NotificationManager::Categories::HighProriotyAlert;
+        break;
       default:
         notif.category = Pinetime::Controllers::NotificationManager::Categories::SimpleAlert;
         break;

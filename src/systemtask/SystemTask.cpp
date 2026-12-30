@@ -273,14 +273,18 @@ void SystemTask::Work() {
           lastCalCheckMinute = 0xFF;
 #endif
           break;
-        case Messages::OnNewNotification:
-          if (settingsController.GetNotificationStatus() == Pinetime::Controllers::Settings::Notification::On) {
+        case Messages::OnNewNotification: {
+          const bool isEmergency =
+            (notificationManager.GetLastNotification().category ==
+             Pinetime::Controllers::NotificationManager::Categories::HighProriotyAlert);
+          if (isEmergency || settingsController.GetNotificationStatus() == Pinetime::Controllers::Settings::Notification::On) {
             if (IsSleeping()) {
               GoToRunning();
             }
             displayApp.PushMessage(Pinetime::Applications::Display::Messages::NewNotification);
           }
           break;
+        }
         case Messages::SetOffAlarm:
           GoToRunning();
           displayApp.PushMessage(Pinetime::Applications::Display::Messages::AlarmTriggered);

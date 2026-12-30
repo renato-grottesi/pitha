@@ -50,6 +50,7 @@ from .const import (
     CALENDAR_DAT_PATH,
     CALENDAR_SYNC_INTERVAL_SECONDS,
     CMD_AUTO_AWAY,
+    CMD_FALSE_ALARM,
     CMD_LIGHT,
     CMD_REFRESH,
     CMD_SWITCH,
@@ -60,6 +61,7 @@ from .const import (
     DOMAIN,
     EVENT_PINETIME_AUTO_AWAY,
     EVENT_PINETIME_COMMAND,
+    EVENT_PINETIME_FALSE_ALARM,
     EVENT_PINETIME_MEDITATION,
     EVENT_PINETIME_SLEEP,
     EVENT_PINETIME_STEPS,
@@ -86,6 +88,7 @@ from .const import (
 )
 from .metrics import (
     ANS_CATEGORY_CALL,
+    ANS_CATEGORY_HIGH_PRIORITY,
     ANS_CATEGORY_SIMPLE_ALERT,
     compute_stock_returns,
     epoch_day_to_iso,
@@ -180,7 +183,9 @@ NOTIFY_SERVICE_SCHEMA = vol.Schema(
     {
         vol.Required("message"): str,
         vol.Optional("title", default=""): str,
-        vol.Optional("category", default="simple"): vol.In(["simple", "call"]),
+        vol.Optional("category", default="simple"): vol.In(
+            ["simple", "call", "emergency"]
+        ),
         vol.Optional("address"): str,
     }
 )
@@ -191,7 +196,12 @@ async def _async_handle_notify_service(call: ServiceCall) -> None:
     title = str(call.data.get("title") or "")
     message = str(call.data.get("message") or "")
     cat_name = str(call.data.get("category") or "simple")
-    category = ANS_CATEGORY_CALL if cat_name == "call" else ANS_CATEGORY_SIMPLE_ALERT
+    if cat_name == "emergency":
+        category = ANS_CATEGORY_HIGH_PRIORITY
+    elif cat_name == "call":
+        category = ANS_CATEGORY_CALL
+    else:
+        category = ANS_CATEGORY_SIMPLE_ALERT
     target_addr = call.data.get("address")
     target_norm = str(target_addr).strip().upper() if target_addr else None
 
@@ -1037,6 +1047,54 @@ class PineTimeCoordinator:
 
         elif cmd_type == CMD_AUTO_AWAY:
             await self.async_set_auto_away(arg1 != 0)
+
+        elif cmd_type == CMD_FALSE_ALARM:
+            _LOGGER.warning(
+                "PineTime %s triggered Fire False Alarm Protocol",
+                self.address,
+            )
+            self.hass.bus.async_fire(
+                EVENT_PINETIME_FALSE_ALARM,
+                {"address": self.address},
+            )
+            self.hass.bus.async_fire(
+                EVENT_PINETIME_COMMAND,
+                {
+                    "address": self.address,
+                    "type": "false_alarm",
+                },
+            )
+            if self.hass.services.has_service("script", "fire_false_alarm_protocol") or (
+                self.hass.states.get("script.fire_false_alarm_protocol") is not None
+            ):
+                try:
+                    await self.hass.services.async_call(
+                        "script",
+                        "fire_false_alarm_protocol",
+                        {},
+                        blocking=False,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Failed to trigger script.fire_false_alarm_protocol: %s",
+                        err,
+                    )
+            else:
+                siren_entities = [
+                    st.entity_id
+                    for st in self.hass.states.async_all("siren")
+                    if st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+                ]
+                if siren_entities:
+                    try:
+                        await self.hass.services.async_call(
+                            "siren",
+                            "turn_off",
+                            {"entity_id": siren_entities},
+                            blocking=False,
+                        )
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.warning("Failed fallback siren.turn_off: %s", err)
 
         elif cmd_type == CMD_TV_REMOTE and arg1 == TV_MOVIE_SCENE_CODE:
             self.hass.bus.async_fire(

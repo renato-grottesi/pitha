@@ -518,6 +518,16 @@ void HomeAssistantService::SendTvCommand(TvButton button) {
   SendCommand(CommandType::TvRemote, static_cast<uint8_t>(button), 0, 0);
 }
 
+void HomeAssistantService::SendFalseAlarm() {
+  if (IsBleConnected()) {
+    falseAlarmPendingSync = false;
+    SendCommand(CommandType::FalseAlarm, 1, 0, 0);
+  } else {
+    falseAlarmPendingSync = true;
+    nimble.RestartFastAdv();
+  }
+}
+
 void HomeAssistantService::SetAutoAwayEnabled(bool enabled, bool notifyBle) {
   const bool changed = (autoAwayEnabled != enabled);
   autoAwayEnabled = enabled;
@@ -553,7 +563,12 @@ void HomeAssistantService::OnSubscribe(uint16_t attrHandle, bool subscribed) {
     return;
   }
   if (autoAwayPendingSync) {
+    autoAwayPendingSync = false;
     SendCommand(CommandType::AutoAway, autoAwayEnabled ? 1 : 0, 0, 0);
+  }
+  if (falseAlarmPendingSync) {
+    falseAlarmPendingSync = false;
+    SendCommand(CommandType::FalseAlarm, 1, 0, 0);
   }
   // Request a state sync from Home Assistant without replaying stale commands
   SendCommand(CommandType::RefreshRequest, lastScreenId, 0, 0);

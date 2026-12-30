@@ -302,6 +302,7 @@ def parse_lucid_hist_dat(data: bytes) -> list[dict[str, Any]] | None:
 
 ANS_CATEGORY_SIMPLE_ALERT = 0x00
 ANS_CATEGORY_CALL = 0x03
+ANS_CATEGORY_HIGH_PRIORITY = 0x08
 ANS_MAX_PAYLOAD_BYTES = 99  # NotificationManager::MessageSize (100) minus trailing '\0'
 
 _IGNORED_MOBILE_APP_COMMANDS = frozenset(

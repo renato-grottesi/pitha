@@ -18,6 +18,7 @@
 #include "displayapp/screens/StopWatch.h"
 #include "displayapp/screens/Metronome.h"
 #include "displayapp/screens/Notifications.h"
+#include "displayapp/screens/EmergencyAlert.h"
 #include "displayapp/screens/SystemInfo.h"
 #include "displayapp/screens/Tile.h"
 #include "displayapp/screens/Twos.h"
@@ -510,7 +511,19 @@ void DisplayApp::Refresh() {
         break;
       case Messages::NewNotification:
         canReturnToClockOnWake = false;
-        LoadNewScreen(Apps::NotificationsPreview, DisplayApp::FullRefreshDirections::Down);
+        if (notificationManager.GetLastNotification().category ==
+            Controllers::NotificationManager::Categories::HighProriotyAlert) {
+          isDimmed = false;
+          brightnessController.Set(Controllers::BrightnessController::Levels::High);
+          lv_disp_trig_activity(nullptr);
+          if (currentApp == Apps::EmergencyAlert && currentScreen != nullptr) {
+            static_cast<Screens::EmergencyAlert*>(currentScreen.get())->OnNewEmergencyNotification();
+          } else {
+            LoadNewScreen(Apps::EmergencyAlert, DisplayApp::FullRefreshDirections::Down);
+          }
+        } else if (currentApp != Apps::EmergencyAlert) {
+          LoadNewScreen(Apps::NotificationsPreview, DisplayApp::FullRefreshDirections::Down);
+        }
         break;
       case Messages::TimerDone: {
         canReturnToClockOnWake = false;
@@ -910,6 +923,9 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
   lvgl.CancelTap();
   lv_disp_trig_activity(nullptr);
   motorController.StopRinging();
+  if (currentApp == Apps::EmergencyAlert && app != Apps::EmergencyAlert) {
+    ApplyBrightness();
+  }
 
   currentScreen.reset(nullptr);
   SetFullRefresh(direction);
@@ -974,6 +990,10 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
                                                                motorController,
                                                                *systemTask,
                                                                Screens::Notifications::Modes::Preview);
+      break;
+    case Apps::EmergencyAlert:
+      currentScreen = std::make_unique<Screens::EmergencyAlert>(
+        notificationManager, motorController, brightnessController, controllers.haService, *systemTask);
       break;
     case Apps::QuickSettings:
       currentScreen = std::make_unique<Screens::QuickSettings>(this,

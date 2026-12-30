@@ -29,6 +29,7 @@ namespace Pinetime {
         RefreshRequest = 0x04,
         TvRemote = 0x05,
         AutoAway = 0x06,
+        FalseAlarm = 0x07,
       };
 
       enum class AutoAwayStatus : uint8_t {
@@ -116,6 +117,7 @@ namespace Pinetime {
 
       void NotifyScreenOpen(uint8_t screenId);
       void SendTvCommand(TvButton button);
+      void SendFalseAlarm();
       void RestartBluetooth();
       bool IsBleConnected() const;
 
@@ -228,6 +230,7 @@ namespace Pinetime {
       uint32_t solarVersion = 0;
       bool autoAwayEnabled = true;
       bool autoAwayPendingSync = false;
+      bool falseAlarmPendingSync = false;
       AutoAwayStatus autoAwayStatus = AutoAwayStatus::ArmedHome;
       uint32_t autoAwayVersion = 1;
     };

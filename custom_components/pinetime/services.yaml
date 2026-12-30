@@ -18,7 +18,7 @@ notify:
         text:
     category:
       name: Category
-      description: Alert category (use call for an incoming call screen).
+      description: Alert category (use emergency for continuous max-power wake-up alarm even during sleep mode, or call for an incoming call screen).
       required: false
       default: simple
       selector:
@@ -26,6 +26,7 @@ notify:
           options:
             - simple
             - call
+            - emergency
     address:
       name: Watch MAC address
       description: Optional MAC address if you have more than one PineTime paired.
