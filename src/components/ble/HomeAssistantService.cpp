@@ -472,6 +472,20 @@ void HomeAssistantService::SetLight(uint8_t index, uint8_t brightness, uint8_t c
   }
 }
 
+void HomeAssistantService::SendLightPreset(uint8_t index, bool isScene) {
+  if (index >= NumLights) {
+    return;
+  }
+  if (!isScene) {
+    lights[index].brightness = 50;
+    lights[index].savedBrightness = 50;
+    lights[index].colorTemp = 0;
+    ++lightsVersion;
+    ++stateVersion;
+  }
+  SendCommand(CommandType::LightPreset, index, isScene ? 1 : 0, 0);
+}
+
 void HomeAssistantService::SetSwitch(uint8_t index, bool state, bool notifyBle) {
   if (index >= NumSwitches) {
     return;

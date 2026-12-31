@@ -44,7 +44,7 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
     batteryInformationService {batteryController},
     heartRateService {*this, heartRateController},
     motionService {*this, motionController},
-    fsService {systemTask, fs},
+    fsService {systemTask, fs, bleController},
     haService {*this} {
   haService.SetWeatherService(&weatherService);
 }
@@ -538,6 +538,7 @@ void NimbleController::AcceptConnection(bool saveToFlash) {
   }
   if (connectionHandle != BLE_HS_CONN_HANDLE_NONE) {
     systemTask.PushMessage(Pinetime::System::Messages::BleConnected);
+    haService.NotifyScreenOpen(0);
   }
 }
 
@@ -580,7 +581,7 @@ void NimbleController::LoadTrustedPeers() {
 
 void NimbleController::SaveTrustedPeers() {
   lfs_file_t file_p;
-  if (fs.FileOpen(&file_p, "/bt_trusted.dat", LFS_O_WRONLY | LFS_O_CREAT) == 0) {
+  if (fs.FileOpen(&file_p, "/bt_trusted.dat", LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC) == 0) {
     fs.FileWrite(&file_p, &numTrustedPeers, 1);
     for (uint8_t i = 0; i < numTrustedPeers; ++i) {
       fs.FileWrite(&file_p, trustedPeers[i].data(), trustedPeers[i].size());

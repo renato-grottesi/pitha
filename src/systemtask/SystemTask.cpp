@@ -432,7 +432,9 @@ void SystemTask::Work() {
           break;
         case Messages::OnNewHour:
 #ifndef PINETIME_IS_RECOVERY
-          displayApp.PushMessage(Pinetime::Applications::Display::Messages::PetHourlyTick);
+          if (!bleController.IsFirmwareUpdating()) {
+            displayApp.PushMessage(Pinetime::Applications::Display::Messages::PetHourlyTick);
+          }
 #endif
           using Pinetime::Controllers::AlarmController;
           if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
@@ -443,7 +445,9 @@ void SystemTask::Work() {
           break;
         case Messages::OnNewHalfHour:
 #ifndef PINETIME_IS_RECOVERY
-          displayApp.PushMessage(Pinetime::Applications::Display::Messages::PetHourlyTick);
+          if (!bleController.IsFirmwareUpdating()) {
+            displayApp.PushMessage(Pinetime::Applications::Display::Messages::PetHourlyTick);
+          }
 #endif
           using Pinetime::Controllers::AlarmController;
           if (settingsController.GetNotificationStatus() != Controllers::Settings::Notification::Sleep &&
@@ -483,7 +487,7 @@ void SystemTask::Work() {
       monitor.Process();
       NoInit_BackUpTime = dateTimeController.CurrentDateTime();
 #ifndef PINETIME_IS_RECOVERY
-      if (dateTimeController.Year() >= 2024) {
+      if (!bleController.IsFirmwareUpdating() && dateTimeController.Year() >= 2024) {
         const uint8_t curMinute = dateTimeController.Minutes();
         if (curMinute != lastCalCheckMinute) {
           lastCalCheckMinute = curMinute;
@@ -564,7 +568,7 @@ void SystemTask::UpdateMotion() {
 
 #ifndef PINETIME_IS_RECOVERY
   const uint32_t curSteps = motionController.NbSteps();
-  if (curSteps != lastSavedToday) {
+  if (!bleController.IsFirmwareUpdating() && curSteps != lastSavedToday) {
     const uint32_t stepDelta = (curSteps > lastSavedToday) ? (curSteps - lastSavedToday) : lastSavedToday;
     const bool sleeping = (state == SystemTaskState::Sleeping);
     const uint32_t minDelta = sleeping ? 100u : 25u;

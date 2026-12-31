@@ -1,5 +1,6 @@
 #include "components/fs/FS.h"
 #include <cstring>
+#include <task.h>
 #include <littlefs/lfs.h>
 #include <lvgl/lvgl.h>
 
@@ -13,6 +14,10 @@ FS::FS(Pinetime::Drivers::SpiNorFlash& driver)
       .prog = SectorProg,
       .erase = SectorErase,
       .sync = SectorSync,
+#ifdef LFS_THREADSAFE
+      .lock = Lock,
+      .unlock = Unlock,
+#endif
 
       .read_size = 16,
       .prog_size = 8,
@@ -29,12 +34,25 @@ FS::FS(Pinetime::Drivers::SpiNorFlash& driver)
 }
 
 void FS::Init() {
+  if (fsMutex == nullptr) {
+    fsMutex = xSemaphoreCreateRecursiveMutex();
+  }
 
-  // try mount
-  int err = lfs_mount(&lfs, &lfsConfig);
+  // Try mounting up to 3 times (waking SPI NOR flash between retries so a transient
+  // wakeup glitch on warm reboot can never trigger an accidental lfs_format).
+  int err = LFS_ERR_IO;
+  for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+    if (attempt > 0) {
+      flashDriver.Wakeup();
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    err = lfs_mount(&lfs, &lfsConfig);
+    if (err == LFS_ERR_OK) {
+      break;
+    }
+  }
 
-  // reformat if we can't mount the filesystem
-  // this should only happen on the first boot
+  // Reformat only if all 3 mount attempts failed
   if (err != LFS_ERR_OK) {
     lfs_format(&lfs, &lfsConfig);
     err = lfs_mount(&lfs, &lfsConfig);
@@ -114,6 +132,22 @@ lfs_ssize_t FS::GetFSSize() {
     ----------- Interface between littlefs and SpiNorFlash -----------
 
 */
+int FS::Lock(const struct lfs_config* c) {
+  auto& self = *static_cast<FS*>(c->context);
+  if (self.fsMutex != nullptr) {
+    xSemaphoreTakeRecursive(self.fsMutex, portMAX_DELAY);
+  }
+  return 0;
+}
+
+int FS::Unlock(const struct lfs_config* c) {
+  auto& self = *static_cast<FS*>(c->context);
+  if (self.fsMutex != nullptr) {
+    xSemaphoreGiveRecursive(self.fsMutex);
+  }
+  return 0;
+}
+
 int FS::SectorSync(const struct lfs_config* /*c*/) {
   return 0;
 }

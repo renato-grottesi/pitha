@@ -972,6 +972,7 @@ set_source_files_properties(
 
 # LITTLEFS_SRC
 add_library(littlefs STATIC ${LITTLEFS_SRC})
+target_compile_definitions(littlefs PUBLIC LFS_THREADSAFE)
 target_include_directories(littlefs SYSTEM PUBLIC . ../)
 target_include_directories(littlefs SYSTEM PUBLIC ${INCLUDES_FROM_LIBS})
 target_compile_options(littlefs PRIVATE

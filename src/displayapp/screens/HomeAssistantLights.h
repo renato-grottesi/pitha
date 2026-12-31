@@ -69,7 +69,8 @@ namespace Pinetime {
 
         lv_obj_t* colorLabel = nullptr;
         lv_obj_t* colorSlider = nullptr;
-        lv_obj_t* backBtn = nullptr;
+        lv_obj_t* defaultBtn = nullptr;
+        lv_obj_t* sceneBtn = nullptr;
 
         lv_task_t* taskRefresh = nullptr;
       };

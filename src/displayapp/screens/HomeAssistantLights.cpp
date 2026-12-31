@@ -117,8 +117,10 @@ HomeAssistantLights::HomeAssistantLights(Controllers::HomeAssistantService& haSe
   BentoUi::StyleBar(colorSlider, BentoUi::kSurface, BentoUi::kCyan, 8);
   lv_obj_set_style_local_pad_all(colorSlider, LV_SLIDER_PART_KNOB, LV_STATE_DEFAULT, 2);
 
-  backBtn = BentoUi::MakeLabeledButton(
-    detailContainer, 10, 200, 220, 36, 10, BentoUi::kSurface, BentoUi::kBorder, 1, "Rooms", LV_COLOR_WHITE, &jetbrains_mono_14, this, LightEventCallback);
+  defaultBtn = BentoUi::MakeLabeledButton(
+    detailContainer, 8, 200, 108, 36, 10, BentoUi::kAmberBg, BentoUi::kAmber, 1, "Default", BentoUi::kAmber, &jetbrains_mono_14, this, LightEventCallback);
+  sceneBtn = BentoUi::MakeLabeledButton(
+    detailContainer, 124, 200, 108, 36, 10, BentoUi::kCyanBg, BentoUi::kCyan, 1, "Scene", BentoUi::kCyan, &jetbrains_mono_14, this, LightEventCallback);
 
   UpdateGridLabels();
   ShowGridView();
@@ -258,8 +260,22 @@ void HomeAssistantLights::OnEvent(lv_obj_t* obj, lv_event_t event) {
     return;
   }
 
-  if (obj == backBtn && event == LV_EVENT_CLICKED) {
-    ShowGridView();
+  if (obj == defaultBtn && event == LV_EVENT_CLICKED) {
+    dirtyPendingSend = false;
+    userEditedInDetail = true;
+    editBrightness = 50;
+    editColorTemp = 0;
+    UpdateDetailWidgets();
+    haService.SendLightPreset(selectedGroup, false);
+    motorController.RunUiHaptic(15);
+    return;
+  }
+
+  if (obj == sceneBtn && event == LV_EVENT_CLICKED) {
+    dirtyPendingSend = false;
+    userEditedInDetail = false;
+    haService.SendLightPreset(selectedGroup, true);
+    motorController.RunUiHaptic(18);
     return;
   }
 

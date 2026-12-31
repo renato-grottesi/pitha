@@ -1,6 +1,8 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <FreeRTOS.h>
+#include <semphr.h>
 
 namespace Pinetime {
   namespace Drivers {
@@ -41,6 +43,8 @@ namespace Pinetime {
       void Wakeup();
 
     private:
+      void Lock();
+      void Unlock();
       Identification ReadIdentification();
 
       enum class Commands : uint8_t {
@@ -59,6 +63,7 @@ namespace Pinetime {
 
       Spi& spi;
       Identification device_id;
+      SemaphoreHandle_t flashMutex = nullptr;
     };
   }
 }

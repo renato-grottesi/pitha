@@ -98,6 +98,17 @@ int DfuService::OnServiceData(uint16_t connectionHandle, uint16_t attributeHandl
   ble_gatts_find_chr(&serviceUuid.u, &controlPointCharacteristicUuid.u, nullptr, &controlPointCharacteristicHandle);
   ble_gatts_find_chr(&serviceUuid.u, &revisionCharacteristicUuid.u, nullptr, &revisionCharacteristicHandle);
 
+  if (attributeHandle == revisionCharacteristicHandle) {
+    if (context->op == BLE_GATT_ACCESS_OP_READ_CHR)
+      return SendDfuRevision(context->om);
+    else
+      return 0;
+  }
+
+  if (bleController.IsPendingConnectionApproval()) {
+    return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+  }
+
   if (attributeHandle == packetCharacteristicHandle) {
     if (context->op == BLE_GATT_ACCESS_OP_WRITE_CHR)
       return WritePacketHandler(connectionHandle, context->om);
@@ -106,11 +117,6 @@ int DfuService::OnServiceData(uint16_t connectionHandle, uint16_t attributeHandl
   } else if (attributeHandle == controlPointCharacteristicHandle) {
     if (context->op == BLE_GATT_ACCESS_OP_WRITE_CHR)
       return ControlPointHandler(connectionHandle, context->om);
-    else
-      return 0;
-  } else if (attributeHandle == revisionCharacteristicHandle) {
-    if (context->op == BLE_GATT_ACCESS_OP_READ_CHR)
-      return SendDfuRevision(context->om);
     else
       return 0;
   } else {
@@ -143,7 +149,9 @@ int DfuService::WritePacketHandler(uint16_t connectionHandle, os_mbuf* om) {
         vTaskDelay(pdMS_TO_TICKS(5));
       }
 
+      xTimerStop(timeoutTimer, 0);
       dfuImage.Erase();
+      xTimerStart(timeoutTimer, 0);
 
       uint8_t data[] {16, 1, 1};
       notificationManager.Send(connectionHandle, controlPointCharacteristicHandle, data, 3);
@@ -288,7 +296,7 @@ int DfuService::ControlPointHandler(uint16_t connectionHandle, os_mbuf* om) {
         uint8_t data[3] {static_cast<uint8_t>(Opcodes::Response),
                          static_cast<uint8_t>(Opcodes::ValidateFirmware),
                          static_cast<uint8_t>(ErrorCodes::CrcError)};
-        notificationManager.AsyncSend(connectionHandle, controlPointCharacteristicHandle, data, 3);
+        notificationManager.Send(connectionHandle, controlPointCharacteristicHandle, data, 3);
         bleController.State(Pinetime::Controllers::Ble::FirmwareUpdateStates::Error);
         Reset();
       }

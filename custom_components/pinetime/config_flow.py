@@ -142,15 +142,22 @@ class PineTimeOptionsFlow(OptionsFlow):
                 return vol.Optional(key, description={"suggested_value": val})
             return vol.Optional(key)
 
-        # 6 Lights (Name + Entity)
+        # 6 Lights (Name + Entity + optional Scene)
         for i, default_name in enumerate(LIGHT_NAMES):
             name_key = f"light_{i}_name"
             ent_key = f"light_{i}"
+            scene_key = f"light_{i}_scene"
             schema_dict[
                 vol.Optional(name_key, default=opts.get(name_key, default_name))
             ] = str
             schema_dict[_opt_entity(ent_key)] = selector.EntitySelector(
                 selector.EntitySelectorConfig(domain=["light"], multiple=False)
+            )
+            schema_dict[_opt_entity(scene_key)] = selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain=["scene", "script", "light", "input_boolean", "automation"],
+                    multiple=False,
+                )
             )
 
         # 6 Switches (Name + Entity)

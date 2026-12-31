@@ -52,6 +52,7 @@ from .const import (
     CMD_AUTO_AWAY,
     CMD_FALSE_ALARM,
     CMD_LIGHT,
+    CMD_LIGHT_PRESET,
     CMD_REFRESH,
     CMD_SWITCH,
     CMD_THERMOSTAT,
@@ -1044,6 +1045,8 @@ class PineTimeCoordinator:
         elif cmd_type == CMD_REFRESH:
             if time.monotonic() >= self._ignore_state_changes_until:
                 await self.async_sync_all_to_watch(force=False, screen_id=arg1)
+            if arg1 == 0 and self._last_tama_res_crc is None:
+                self.hass.async_create_task(self._async_post_connect_fs_sync())
 
         elif cmd_type == CMD_AUTO_AWAY:
             await self.async_set_auto_away(arg1 != 0)
@@ -1095,6 +1098,52 @@ class PineTimeCoordinator:
                         )
                     except Exception as err:  # noqa: BLE001
                         _LOGGER.warning("Failed fallback siren.turn_off: %s", err)
+
+        elif cmd_type == CMD_LIGHT_PRESET and arg1 < 6:
+            idx = arg1
+            is_scene = arg2 != 0
+            self.hass.bus.async_fire(
+                EVENT_PINETIME_COMMAND,
+                {
+                    "address": self.address,
+                    "type": "light_preset",
+                    "index": idx,
+                    "name": self.get_light_name(idx),
+                    "preset": "scene" if is_scene else "default",
+                },
+            )
+            if not is_scene:
+                self.light_brightness[idx] = 50
+                self.light_color_temp[idx] = 0
+                self._notify_listeners()
+                self._pending_light_cmds[idx] = (50, 0)
+                if self._light_worker_task is None or self._light_worker_task.done():
+                    self._light_worker_task = self.hass.async_create_task(
+                        self._async_drain_pending_light_cmds()
+                    )
+            else:
+                scene_ent = self.entry.options.get(f"light_{idx}_scene")
+                if not scene_ent:
+                    scene_ent = self.entry.options.get("movie_scene_entity")
+                if scene_ent and "." in scene_ent:
+                    self._ignore_state_changes_until = time.monotonic() + 1.6
+                    self._schedule_debounced_sync(1.8)
+                    domain = scene_ent.split(".", 1)[0]
+                    service = "trigger" if domain == "automation" else "turn_on"
+                    try:
+                        await self.hass.services.async_call(
+                            domain,
+                            service,
+                            {"entity_id": scene_ent},
+                            blocking=False,
+                        )
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.warning(
+                            "Failed to activate light_%d_scene (%s): %s",
+                            idx,
+                            scene_ent,
+                            err,
+                        )
 
         elif cmd_type == CMD_TV_REMOTE and arg1 == TV_MOVIE_SCENE_CODE:
             self.hass.bus.async_fire(

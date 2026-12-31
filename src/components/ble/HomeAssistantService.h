@@ -30,6 +30,7 @@ namespace Pinetime {
         TvRemote = 0x05,
         AutoAway = 0x06,
         FalseAlarm = 0x07,
+        LightPreset = 0x08,
       };
 
       enum class AutoAwayStatus : uint8_t {
@@ -82,6 +83,7 @@ namespace Pinetime {
       void OnSubscribe(uint16_t attrHandle, bool subscribed);
 
       void SetLight(uint8_t index, uint8_t brightness, uint8_t colorTemp, bool notifyBle = true);
+      void SendLightPreset(uint8_t index, bool isScene);
       const LightState& GetLight(uint8_t index) const {
         return lights[index % NumLights];
       }
