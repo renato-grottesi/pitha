@@ -7,10 +7,12 @@
 #include <cstdint>
 
 namespace Pinetime::Controllers {
+  class AlarmController;
   class BreatheController;
   class DateTime;
   class FS;
   class HeartRateController;
+  class HomeAssistantService;
   class MotionController;
   class MotorController;
   class Settings;
@@ -38,9 +40,9 @@ namespace Pinetime::Controllers {
     static constexpr uint16_t kRemWindowStartMin = 360; // 6.0 h after Sleep Now
     static constexpr uint8_t kDefaultDayStartHour = 9;
     static constexpr uint8_t kDefaultDayEndHour = 21;
-    static constexpr uint8_t kDefaultNightPulseMs = 14;
-    static constexpr uint8_t kMinNightPulseMs = 10;
-    static constexpr uint8_t kMaxNightPulseMs = 24;
+    static constexpr uint8_t kDefaultNightPulseMs = 36;
+    static constexpr uint8_t kMinNightPulseMs = 28;
+    static constexpr uint8_t kMaxNightPulseMs = 52;
 
     static constexpr uint8_t kSampleRemCue = 1U << 0;
     static constexpr uint8_t kSampleHrSpike = 1U << 1;
@@ -137,6 +139,7 @@ namespace Pinetime::Controllers {
                     FS& filesystem);
 
     void Init();
+    void SetServices(const AlarmController* alarm, HomeAssistantService* ha);
     void FlushPendingSave();
 
     // User actions
@@ -152,8 +155,9 @@ namespace Pinetime::Controllers {
     void PlayTestCue(bool nightMode, MotorController& motorController);
     void CancelActiveHrBurst();
 
-    // Called from DisplayApp task on Messages::LucidTimerDone
+    // Called from DisplayApp task on Messages::LucidTimerDone / Messages::LucidCueAck
     Prompt OnTimerDone(MotorController& motorController, bool canAccessFlash);
+    void OnCueAck(MotorController& motorController);
 
     // Called from HeartRateTask context during an active 30 s overnight HR burst
     static void OnHeartRateSampleThunk(void* ctx, uint16_t bpmTenth);
@@ -220,6 +224,8 @@ namespace Pinetime::Controllers {
     void AppendSample(uint16_t elapsedMin, uint8_t hrBpm, uint8_t motionScore, uint8_t flags);
     uint32_t CurrentUnix() const;
     uint32_t CurrentEpochDay() const;
+    uint16_t MinutesToNextAlarm() const;
+    void NotifyPreAlarmRemDoneIfDue();
     uint32_t NextRand();
 
     TimerHandle_t timer = nullptr;
@@ -229,6 +235,8 @@ namespace Pinetime::Controllers {
     DateTime& dateTimeController;
     Settings& settingsController;
     FS& filesystem;
+    const AlarmController* alarmController = nullptr;
+    HomeAssistantService* haService = nullptr;
 
     StorageHeader header {};
     Summary lastSummary {};
@@ -252,6 +260,8 @@ namespace Pinetime::Controllers {
     uint8_t sampleCount = 0;
     bool hrBurstActive = false;
     bool cueAbortedThisNight = false;
+    bool inRemPhase = false;
+    bool preAlarmLightSent = false;
     bool storageInitialized = false;
     uint8_t pendingSaveFlags = 0;
     Prompt pendingPrompt = Prompt::None;
@@ -260,6 +270,7 @@ namespace Pinetime::Controllers {
     CueKind activeCue = CueKind::None;
     uint8_t cueStep = 0;
     uint8_t cuePulseMs = kDefaultNightPulseMs;
+    bool waitingForCueAck = false;
     uint32_t cueStartMotion = 0;
 
     // HR burst lock-free accumulators (HeartRateTask -> DisplayApp)

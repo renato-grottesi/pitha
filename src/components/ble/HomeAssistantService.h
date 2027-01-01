@@ -31,6 +31,13 @@ namespace Pinetime {
         AutoAway = 0x06,
         FalseAlarm = 0x07,
         LightPreset = 0x08,
+        LucidEvent = 0x09,
+      };
+
+      enum class LucidEvent : uint8_t {
+        NightRemCue = 1,
+        PreAlarmRemDone = 2,
+        AwakeConfirmed = 3,
       };
 
       enum class AutoAwayStatus : uint8_t {
@@ -72,11 +79,17 @@ namespace Pinetime {
         bool valid;
       };
 
+      using LucidCueAckCallback = void (*)(void* ctx);
+
       explicit HomeAssistantService(NimbleController& nimble);
 
       void Init();
       void SetWeatherService(SimpleWeatherService* weatherService) {
         this->weatherService = weatherService;
+      }
+      void SetLucidCueAckCallback(LucidCueAckCallback cb, void* ctx) {
+        this->lucidCueAckCb = cb;
+        this->lucidCueAckCtx = ctx;
       }
       void SetSettings(Settings* settings);
       int OnAccess(struct ble_gatt_access_ctxt* ctxt);
@@ -120,6 +133,7 @@ namespace Pinetime {
       void NotifyScreenOpen(uint8_t screenId);
       void SendTvCommand(TvButton button);
       void SendFalseAlarm();
+      void SendLucidEvent(LucidEvent event);
       void RestartBluetooth();
       bool IsBleConnected() const;
 
@@ -180,6 +194,8 @@ namespace Pinetime {
       NimbleController& nimble;
       SimpleWeatherService* weatherService = nullptr;
       Settings* settings = nullptr;
+      LucidCueAckCallback lucidCueAckCb = nullptr;
+      void* lucidCueAckCtx = nullptr;
 
       struct ble_gatt_chr_def characteristicDefinition[3];
       struct ble_gatt_svc_def serviceDefinition[2];
@@ -233,6 +249,8 @@ namespace Pinetime {
       bool autoAwayEnabled = true;
       bool autoAwayPendingSync = false;
       bool falseAlarmPendingSync = false;
+      uint8_t lucidPendingMask = 0;
+      uint32_t lucidPendingTick = 0;
       AutoAwayStatus autoAwayStatus = AutoAwayStatus::ArmedHome;
       uint32_t autoAwayVersion = 1;
     };

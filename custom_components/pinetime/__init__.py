@@ -53,6 +53,7 @@ from .const import (
     CMD_FALSE_ALARM,
     CMD_LIGHT,
     CMD_LIGHT_PRESET,
+    CMD_LUCID_EVENT,
     CMD_REFRESH,
     CMD_SWITCH,
     CMD_THERMOSTAT,
@@ -978,6 +979,23 @@ class PineTimeCoordinator:
                 brightness, color_temp = self._pending_light_cmds.pop(idx)
                 await self._async_control_linked_light(idx, brightness, color_temp)
 
+    async def _async_send_lucid_cue_ack(self) -> None:
+        """Send fast BLE Write-Without-Response blink-go ACK so watch vibration starts with photons."""
+        await asyncio.sleep(0.025)
+        for attempt in range(2):
+            client = self._client
+            if not client or not client.is_connected:
+                return
+            try:
+                await client.write_gatt_char(
+                    HA_STATE_CHAR_UUID, b"\x09\x01", response=False
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Lucid cue ACK write #%d skipped: %s", attempt + 1, err)
+                return
+            if attempt == 0:
+                await asyncio.sleep(0.025)
+
     async def _async_handle_command_bytes(self, cmd: bytes) -> None:
         """Process a command packet from the PineTime watch."""
         cmd_type = cmd[0]
@@ -1144,6 +1162,26 @@ class PineTimeCoordinator:
                             scene_ent,
                             err,
                         )
+
+        elif cmd_type == CMD_LUCID_EVENT:
+            lucid_event_map = {
+                1: "rem_cue",
+                2: "pre_alarm_rem_done",
+                3: "awake_confirmed",
+            }
+            event_name = lucid_event_map.get(arg1, f"unknown_{arg1}")
+            if arg1 == 1:
+                self._ignore_state_changes_until = time.monotonic() + 1.5
+                self.hass.async_create_task(self._async_send_lucid_cue_ack())
+            self.hass.bus.async_fire(
+                EVENT_PINETIME_COMMAND,
+                {
+                    "address": self.address,
+                    "type": "lucid_event",
+                    "event": event_name,
+                    "code": arg1,
+                },
+            )
 
         elif cmd_type == CMD_TV_REMOTE and arg1 == TV_MOVIE_SCENE_CODE:
             self.hass.bus.async_fire(

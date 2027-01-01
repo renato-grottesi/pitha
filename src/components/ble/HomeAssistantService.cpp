@@ -2,6 +2,8 @@
 #include "components/ble/NimbleController.h"
 #include "components/ble/SimpleWeatherService.h"
 #include "components/settings/Settings.h"
+#include <FreeRTOS.h>
+#include <task.h>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -448,6 +450,10 @@ void HomeAssistantService::ParseWritePayload(const uint8_t* data, uint16_t len) 
       ++autoAwayVersion;
       ++stateVersion;
     }
+  } else if (pktType == 0x09) {
+    if (lucidCueAckCb != nullptr) {
+      lucidCueAckCb(lucidCueAckCtx);
+    }
   }
 }
 
@@ -542,6 +548,25 @@ void HomeAssistantService::SendFalseAlarm() {
   }
 }
 
+void HomeAssistantService::SendLucidEvent(LucidEvent event) {
+  const auto code = static_cast<uint8_t>(event);
+  if (event == LucidEvent::NightRemCue) {
+    if (IsBleConnected()) {
+      SendCommand(CommandType::LucidEvent, code, 0, 0);
+    }
+    return;
+  }
+  const uint8_t bit = (event == LucidEvent::PreAlarmRemDone) ? 0x01u : 0x02u;
+  if (IsBleConnected()) {
+    lucidPendingMask &= static_cast<uint8_t>(~bit);
+    SendCommand(CommandType::LucidEvent, code, 0, 0);
+  } else {
+    lucidPendingMask |= bit;
+    lucidPendingTick = static_cast<uint32_t>(xTaskGetTickCount());
+    nimble.RestartFastAdv();
+  }
+}
+
 void HomeAssistantService::SetAutoAwayEnabled(bool enabled, bool notifyBle) {
   const bool changed = (autoAwayEnabled != enabled);
   autoAwayEnabled = enabled;
@@ -583,6 +608,18 @@ void HomeAssistantService::OnSubscribe(uint16_t attrHandle, bool subscribed) {
   if (falseAlarmPendingSync) {
     falseAlarmPendingSync = false;
     SendCommand(CommandType::FalseAlarm, 1, 0, 0);
+  }
+  if (lucidPendingMask != 0) {
+    const uint32_t ageTicks = static_cast<uint32_t>(xTaskGetTickCount()) - lucidPendingTick;
+    if (ageTicks <= static_cast<uint32_t>(pdMS_TO_TICKS(90000U))) {
+      if ((lucidPendingMask & 0x01u) != 0) {
+        SendCommand(CommandType::LucidEvent, static_cast<uint8_t>(LucidEvent::PreAlarmRemDone), 0, 0);
+      }
+      if ((lucidPendingMask & 0x02u) != 0) {
+        SendCommand(CommandType::LucidEvent, static_cast<uint8_t>(LucidEvent::AwakeConfirmed), 0, 0);
+      }
+    }
+    lucidPendingMask = 0;
   }
   // Request a state sync from Home Assistant without replaying stale commands
   SendCommand(CommandType::RefreshRequest, lastScreenId, 0, 0);

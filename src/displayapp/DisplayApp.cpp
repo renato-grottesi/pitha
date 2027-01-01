@@ -596,6 +596,9 @@ void DisplayApp::Refresh() {
                                 canAccessFlash);
         break;
       }
+      case Messages::LucidCueAck:
+        lucidController.OnCueAck(motorController);
+        break;
       case Messages::LucidTimerDone: {
         const bool canAccessFlash = (state == States::Running && systemTask != nullptr && !systemTask->IsSleeping());
         const auto prompt = lucidController.OnTimerDone(motorController, canAccessFlash);
@@ -1145,7 +1148,7 @@ void DisplayApp::PushMessage(Messages msg) {
     // Make xQueueSend() non-blocking if the message is a Notification message. We do this to avoid
     // deadlock between SystemTask and DisplayApp when their respective message queues are getting full
     // when a lot of notifications are received on a very short time span.
-    if (msg == Messages::NewNotification || msg == Messages::PetHourlyTick) {
+    if (msg == Messages::NewNotification || msg == Messages::PetHourlyTick || msg == Messages::LucidCueAck) {
       timeout = static_cast<TickType_t>(0);
     }
 
@@ -1197,7 +1200,10 @@ void DisplayApp::Register(Pinetime::Controllers::HomeAssistantService* haService
   this->controllers.haService = haService;
   if (this->controllers.haService != nullptr) {
     this->controllers.haService->SetSettings(&settingsController);
+    this->controllers.haService->SetLucidCueAckCallback(
+      [](void* ctx) { static_cast<DisplayApp*>(ctx)->PushMessage(Display::Messages::LucidCueAck); }, this);
   }
+  lucidController.SetServices(&alarmController, haService);
 }
 
 void DisplayApp::Register(Pinetime::Controllers::CalendarController* calendarController) {

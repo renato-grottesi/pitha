@@ -20,6 +20,7 @@ namespace Pinetime {
         CookingTimerDone,
         BreatheTimerDone,
         LucidTimerDone,
+        LucidCueAck,
         StartSleepMeditation,
         BleFirmwareUpdateStarted,
         // Resets the screen timeout timer when awake

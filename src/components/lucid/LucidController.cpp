@@ -1,5 +1,8 @@
 #include "components/lucid/LucidController.h"
+#include "components/alarm/AlarmController.h"
+#include "components/ble/HomeAssistantService.h"
 #include "components/breathe/BreatheController.h"
+#include "components/calendar/CalendarController.h"
 #include "components/datetime/DateTimeController.h"
 #include "components/fs/FS.h"
 #include "components/heartrate/HeartRateController.h"
@@ -189,6 +192,42 @@ uint32_t LucidController::CurrentEpochDay() const {
                                           dateTimeController.Day());
 }
 
+void LucidController::SetServices(const AlarmController* alarm, HomeAssistantService* ha) {
+  alarmController = alarm;
+  haService = ha;
+}
+
+uint16_t LucidController::MinutesToNextAlarm() const {
+  if (alarmController == nullptr || !alarmController->IsEnabled() || alarmController->IsAlerting() ||
+      dateTimeController.Year() < 2024) {
+    return 0xFFFFu;
+  }
+  const uint32_t nowMin = static_cast<uint32_t>(dateTimeController.Hours()) * 60U + dateTimeController.Minutes();
+  const uint32_t almMin = static_cast<uint32_t>(alarmController->Hours()) * 60U + alarmController->Minutes();
+  uint32_t dayOffset = (almMin > nowMin) ? 0U : 1U;
+  if (alarmController->Recurrence() == AlarmController::RecurType::Weekdays) {
+    const uint8_t dow = CalendarController::DayOfWeekMon0(CurrentEpochDay() + dayOffset);
+    if (dow == 5U) {
+      dayOffset += 2U;
+    } else if (dow == 6U) {
+      dayOffset += 1U;
+    }
+  }
+  const uint32_t diff = dayOffset * 1440U + almMin - nowMin;
+  return static_cast<uint16_t>(std::min<uint32_t>(diff, 0xFFFEu));
+}
+
+void LucidController::NotifyPreAlarmRemDoneIfDue() {
+  if (preAlarmLightSent || sleepMinutes < kAwakeMinSleepMinutes || haService == nullptr) {
+    return;
+  }
+  const uint16_t minsToAlm = MinutesToNextAlarm();
+  if (minsToAlm >= 1U && minsToAlm <= 45U) {
+    preAlarmLightSent = true;
+    haService->SendLucidEvent(HomeAssistantService::LucidEvent::PreAlarmRemDone);
+  }
+}
+
 void LucidController::LoadHeader() {
   lfs_file_t f;
   if (filesystem.FileOpen(&f, kHeaderPath, LFS_O_RDONLY) != LFS_ERR_OK) {
@@ -203,7 +242,11 @@ void LucidController::LoadHeader() {
   if (tmp.checksum != FnvChecksum(&tmp, offsetof(StorageHeader, checksum))) {
     return;
   }
-  tmp.nightPulseMs = std::clamp<uint8_t>(tmp.nightPulseMs, kMinNightPulseMs, kMaxNightPulseMs);
+  if (tmp.nightPulseMs < kMinNightPulseMs) {
+    tmp.nightPulseMs = kDefaultNightPulseMs;
+  } else if (tmp.nightPulseMs > kMaxNightPulseMs) {
+    tmp.nightPulseMs = kMaxNightPulseMs;
+  }
   header = tmp;
 }
 
@@ -479,8 +522,25 @@ void LucidController::ScheduleNextDayCue() {
 void LucidController::StartCue(CueKind kind, MotorController& motorController) {
   activeCue = kind;
   cueStep = 0;
-  cuePulseMs = (kind == CueKind::Day || kind == CueKind::TestDay) ? 24U : header.nightPulseMs;
+  waitingForCueAck = false;
+  cuePulseMs = (kind == CueKind::Day || kind == CueKind::TestDay) ? 28U : header.nightPulseMs;
   cueStartMotion = motionController.PeekSleepMotion();
+  if ((kind == CueKind::NightRem || kind == CueKind::TestNight) && haService != nullptr && haService->IsBleConnected()) {
+    // Closed-loop BLE sync: fire rem_cue to HA and start motor the instant HA's 0x09 blink-go ACK
+    // arrives (with a 900 ms fallback timer so offline/cabin cues always vibrate even if BLE drops).
+    waitingForCueAck = true;
+    haService->SendLucidEvent(HomeAssistantService::LucidEvent::NightRemCue);
+    ScheduleNextTick(900U);
+    return;
+  }
+  AdvanceCueStep(motorController);
+}
+
+void LucidController::OnCueAck(MotorController& motorController) {
+  if (!waitingForCueAck || activeCue == CueKind::None) {
+    return;
+  }
+  waitingForCueAck = false;
   AdvanceCueStep(motorController);
 }
 
@@ -489,8 +549,10 @@ void LucidController::AdvanceCueStep(MotorController& motorController) {
     return;
   }
 
-  // Auto-abort gentle night REM cue if wrist moves during playback.
-  if (activeCue == CueKind::NightRem && cueStep > 0) {
+  if (cueStep == 0) {
+    cueStartMotion = motionController.PeekSleepMotion();
+  } else if (activeCue == CueKind::NightRem) {
+    // Auto-abort night REM cue if wrist moves strongly during playback.
     if (motionController.PeekSleepMotion() - cueStartMotion >= kAbortMotionDelta) {
       activeCue = CueKind::None;
       cueAbortedThisNight = true;
@@ -505,9 +567,9 @@ void LucidController::AdvanceCueStep(MotorController& motorController) {
     // Long "taaaaaaaap" pulse
     dur = (activeCue == CueKind::Day || activeCue == CueKind::TestDay)
             ? 180U
-            : static_cast<uint8_t>(std::clamp<int>(cuePulseMs * 5, 60, 130));
+            : static_cast<uint8_t>(std::clamp<int>(cuePulseMs * 5, 140, 240));
   } else if (cueStep >= 3 && (activeCue == CueKind::Day || activeCue == CueKind::TestDay)) {
-    dur = 22U; // Crisp "tapadap!" ending
+    dur = 24U; // Crisp "tapadap!" ending
   }
   motorController.RunForDuration(dur);
 
@@ -651,18 +713,25 @@ void LucidController::FinishHrBurst(uint16_t elapsedMin, uint8_t motionScore, Mo
     }
   }
 
+  // Track active REM phase (muscle atonia + autonomic HR elevation/variability)
+  // so we can also detect post-REM completion right before an enabled watch alarm.
+  const bool hrElevated = (baseHr > 0 && avgHr >= baseHr + 3U);
+  const bool hrVariable = (prevBurstHr > 0 && std::abs(int(avgHr) - int(prevBurstHr)) >= 3);
+  if (stillMinutes >= 10U && (hrElevated || hrVariable)) {
+    inRemPhase = true;
+  } else if (inRemPhase) {
+    inRemPhase = false;
+    NotifyPreAlarmRemDoneIfDue();
+  }
+
   // Three-factor late-morning REM trigger (6.0 h+, atonia >= 15 min, autonomic HR shift)
   bool firedCue = false;
   if (elapsedMin >= kRemWindowStartMin && header.remEnabled != 0 && header.cuesFired < kMaxRemCuesPerNight && remCooldownMin == 0 &&
-      stillMinutes >= kAtoniaStillMin) {
-    const bool hrElevated = (baseHr > 0 && avgHr >= baseHr + 3U);
-    const bool hrVariable = (prevBurstHr > 0 && std::abs(int(avgHr) - int(prevBurstHr)) >= 3);
-    if (hrElevated || hrVariable) {
-      header.cuesFired++;
-      remCooldownMin = 30U;
-      sFlags |= kSampleRemCue;
-      firedCue = true;
-    }
+      stillMinutes >= kAtoniaStillMin && (hrElevated || hrVariable)) {
+    header.cuesFired++;
+    remCooldownMin = 30U;
+    sFlags |= kSampleRemCue;
+    firedCue = true;
   }
 
   prevBurstHr = avgHr;
@@ -741,8 +810,11 @@ void LucidController::StartSleep(MotorController& motorController, bool canAcces
   awakeSnoozeUntilTick = 0;
   sampleCount = 0;
   cueAbortedThisNight = false;
+  inRemPhase = false;
+  preAlarmLightSent = false;
   pendingPrompt = Prompt::None;
   activeCue = CueKind::None;
+  waitingForCueAck = false;
   ReleaseHrBurst();
 
   motorController.RunForDuration(20);
@@ -774,11 +846,17 @@ void LucidController::WakeUp(MotorController& motorController, bool canAccessFla
   }
   ReleaseHrBurst();
   activeCue = CueKind::None;
+  waitingForCueAck = false;
+  inRemPhase = false;
+  preAlarmLightSent = false;
 
   const uint16_t sleptMin = GetSleepMinutes();
   header.isSleeping = 0;
   RestoreQuietSettings();
   motorController.SetUiHapticsEnabled((header.savedFlags & 1U) != 0);
+  if (haService != nullptr) {
+    haService->SendLucidEvent(HomeAssistantService::LucidEvent::AwakeConfirmed);
+  }
 
   const uint32_t nightId = header.nextNightId++;
   const uint16_t slot = static_cast<uint16_t>((nightId - 1U) % kMaxHistoryDays);
@@ -907,8 +985,9 @@ void LucidController::PlayTestCue(bool nightMode, MotorController& motorControll
 }
 
 LucidController::Prompt LucidController::OnTimerDone(MotorController& motorController, bool canAccessFlash) {
-  // 1. Continue haptic sequence if active
+  // 1. Continue haptic sequence if active (or fire fallback if BLE 0x09 ACK timed out)
   if (activeCue != CueKind::None) {
+    waitingForCueAck = false;
     AdvanceCueStep(motorController);
     return Prompt::None;
   }
@@ -963,6 +1042,10 @@ LucidController::Prompt LucidController::OnTimerDone(MotorController& motorContr
   if (lastMotionScore <= kStillMotionScoreMax && stepsDelta == 0) {
     stillMinutes = static_cast<uint16_t>(stillMinutes + dtMin);
   } else {
+    if (inRemPhase && (lastMotionScore >= 6U || stepsDelta > 0)) {
+      inRemPhase = false;
+      NotifyPreAlarmRemDoneIfDue();
+    }
     stillMinutes = 0;
   }
 
@@ -979,8 +1062,9 @@ LucidController::Prompt LucidController::OnTimerDone(MotorController& motorContr
     awakeMotionMin--;
   }
 
-  // Sample HR: every 20 min early night, every 4 min in 6.0 h+ REM window
-  const uint32_t interval = (sleepMinutes >= kRemWindowStartMin) ? kRemHrIntervalMin : kEarlyHrIntervalMin;
+  // Sample HR: every 20 min early night, every 4 min in 6.0 h+ REM window or final 60 min before watch alarm
+  const bool nearAlarm = (sleepMinutes >= kAwakeMinSleepMinutes && MinutesToNextAlarm() <= 60U);
+  const uint32_t interval = (sleepMinutes >= kRemWindowStartMin || nearAlarm) ? kRemHrIntervalMin : kEarlyHrIntervalMin;
   if (minutesSinceHrBurst >= interval && !breatheController.IsRunning()) {
     minutesSinceHrBurst = 0;
     BeginHrBurst();
